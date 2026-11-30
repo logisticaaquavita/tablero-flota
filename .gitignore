@@ -1,0 +1,14 @@
+# Claves y datos: NUNCA se suben (el repositorio es público)
+config.env
+config.env.*
+!config.env.example
+*.bak
+datos.js
+datos.tmp
+bot.log
+captura/
+historial/
+perfil_chrome/
+publicado/
+__pycache__/
+*.pyc

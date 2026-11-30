@@ -1,0 +1,58 @@
+name: Actualizar tablero
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"   # cada 10 minutos (GitHub a veces lo demora unos minutos)
+  workflow_dispatch:           # botón "Run workflow" para correrlo a mano
+  push:
+    branches: [main]           # cuando publicás un cambio, se actualiza enseguida
+
+permissions:
+  contents: write
+
+concurrency:
+  group: actualizar-tablero
+  cancel-in-progress: false
+
+jobs:
+  actualizar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      TZ: America/Argentina/Buenos_Aires
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Traer lo publicado (estado y página)
+        run: |
+          git clone --depth 1 --branch gh-pages \
+            "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" publicado \
+            || mkdir -p publicado
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - run: pip install -r requirements.txt
+
+      - name: Armar config.env desde los secretos
+        env:
+          CONFIG_ENV: ${{ secrets.CONFIG_ENV }}
+        run: printf '%s\n' "$CONFIG_ENV" > config.env
+
+      - name: Correr el bot
+        env:
+          CLAVE_ESTADO: ${{ secrets.CLAVE_ESTADO }}
+        run: python nube.py
+
+      - name: Publicar
+        run: |
+          cd publicado
+          rm -rf .git
+          git init -q -b gh-pages
+          git config user.name "bot-tablero"
+          git config user.email "bot-tablero@users.noreply.github.com"
+          git add -A
+          git commit -q -m "Actualización $(date '+%d/%m/%Y %H:%M')"
+          git push -q --force "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" gh-pages

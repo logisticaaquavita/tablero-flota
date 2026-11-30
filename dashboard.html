@@ -1,0 +1,590 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tablero de Flota · YPF Ruta · Aqua Vita</title>
+<style>
+  :root{
+    --bg:#f3f6f9; --card:#fff; --ink:#14212b; --muted:#66788a; --line:#e2e8ee;
+    --accent:#0077b6; --accent-soft:#cfe6f3; --ok:#2a9d8f; --warn:#e9a23b; --bad:#d64545;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:"Segoe UI",system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+  header{background:linear-gradient(90deg,#023e8a,#0077b6);color:#fff;padding:14px 24px;
+         display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
+  header h1{margin:0;font-size:20px;font-weight:600}
+  header small{opacity:.85}
+  #estado{font-size:13px;padding:6px 12px;border-radius:20px;background:rgba(255,255,255,.15)}
+  #estado.viejo{background:var(--bad)}
+  nav{display:flex;gap:4px;padding:0 24px;background:#fff;border-bottom:1px solid var(--line);overflow-x:auto}
+  nav button{font:inherit;font-size:14px;border:0;background:none;padding:12px 16px;cursor:pointer;color:var(--muted);
+             border-bottom:3px solid transparent;white-space:nowrap}
+  nav button.on{color:var(--accent);border-bottom-color:var(--accent);font-weight:600}
+  main{padding:20px 24px;max-width:1500px;margin:0 auto}
+  .filtros{display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end;margin-bottom:16px}
+  .filtros label{display:flex;flex-direction:column;font-size:12px;color:var(--muted);gap:4px}
+  select,input{font:inherit;font-size:14px;padding:6px 10px;border:1px solid var(--line);border-radius:8px;background:#fff}
+  input[type=number]{width:70px}
+  .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin-bottom:16px}
+  .kpi{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+  .kpi .t{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+  .kpi .v{font-size:26px;font-weight:600;margin-top:4px;font-variant-numeric:tabular-nums}
+  .kpi .s{font-size:12px;color:var(--muted);margin-top:2px}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:16px}
+  @media(max-width:1000px){.grid2{grid-template-columns:1fr}}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;overflow:hidden;margin-bottom:16px}
+  .grid2 .card{margin-bottom:0}
+  .card h2{font-size:15px;margin:0 0 4px}
+  .card .sub{font-size:12px;color:var(--muted);margin:0 0 12px}
+  .tabla-wrap{max-height:520px;overflow:auto}
+  table{border-collapse:collapse;width:100%;font-size:13px}
+  th,td{padding:6px 10px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
+  th{position:sticky;top:0;background:#f8fafc;cursor:pointer;user-select:none;z-index:1}
+  td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
+  .chip{display:inline-block;padding:2px 8px;border-radius:10px;font-size:12px;font-weight:600}
+  .chip.ok{background:#d9f2ee;color:#1d6f65}.chip.warn{background:#fdf0d9;color:#8a5a0b}.chip.bad{background:#fbe0e0;color:#a12f2f}
+  tr.alerta td{background:#fff6f6}
+  .heat td.n{min-width:52px}
+  .vacio{padding:30px;text-align:center;color:var(--muted);font-size:14px}
+  .aviso{background:#fff8e6;border:1px solid #f3dca5;border-radius:10px;padding:10px 14px;font-size:13px;margin-bottom:16px}
+  svg text{font-family:inherit}
+  .fuente{font-size:11px;color:var(--muted);margin-top:8px}
+  .fuente select{font-size:11px;padding:2px 6px}
+</style>
+<script src="nube.js"></script>
+</head>
+<body>
+<header>
+  <div><h1>Tablero de Flota · YPF Ruta</h1><small>Aqua Vita · Logística</small></div>
+  <div id="estado">Esperando datos…</div>
+</header>
+<nav id="tabs">
+  <button data-t="vivo" class="on">🟢 En vivo</button>
+  <button data-t="consumo">⛽ Consumo por vehículo</button>
+  <button data-t="km">🚚 Km por día</button>
+  <button data-t="cargas">🕒 Cargas de combustible</button>
+  <button data-t="choferes">🏆 Ranking de choferes</button>
+</nav>
+
+<main>
+  <div class="filtros">
+    <label>Desde <input type="date" id="fDesde"></label>
+    <label>Hasta <input type="date" id="fHasta"></label>
+    <label>Vehículo <select id="fPatente"><option value="">Todos</option></select></label>
+    <label>Chofer <select id="fChofer"><option value="">Todos</option></select></label>
+  </div>
+  <div id="vista"></div>
+</main>
+
+<script>
+/* =====================================================================
+   CONFIGURACIÓN — se ajusta cuando veamos los nombres reales de campos
+   ===================================================================== */
+const CONFIG = {
+  refrescoSeg: 60,
+  desvioAlerta: 15,          // % de km/L por debajo del promedio de flota para marcar un vehículo
+  horarioDesde: 6,           // cargas fuera de este horario se marcan
+  horarioHasta: 20,
+  litrosHoraRalenti: 2.5,    // consumo estimado de un camión en ralentí (litros por hora) — ajustable
+  // Peso de cada evento de manejo (por cada 100 km) para el puntaje del chofer
+  pesos: { exceso: 3, frenada: 2, aceleracion: 2, curva: 1 },
+  // Palabras que identifican cada campo en los datos del portal (sin acentos, minúscula)
+  campos: {
+    ralenti:    ['ralenti','idle','detenido','marcha sin','motor encendido sin','sin circular'],
+    odometro:   ['odometro','kilometraje','odo'],
+    patente:    ['patente','dominio','vehiculo','unidad','movil'],
+    chofer:     ['chofer','conductor','titular','usuario','nombre'],
+    fecha:      ['fecha','date','dia'],
+    hora:       ['hora','time'],
+    litros:     ['litros','lts','volumen','cantidad'],
+    importe:    ['importe','monto','total','precio'],
+    km:         ['km','kilometr','distancia','recorrid'],
+    puntaje:    ['puntaje','score','calificacion','nota'],
+    exceso:     ['exceso','velocidad'],
+    frenada:    ['frenad'],
+    aceleracion:['aceler'],
+    curva:      ['curva','giro'],
+    estacion:   ['estacion','establecimiento','boca','direccion','localidad'],
+    producto:   ['producto','combustible'],
+    litrosTramo:['litrostramo'],
+    fuenteOdo:  ['fuenteodometro'],
+  },
+};
+
+/* ============================== utilidades ============================== */
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const norm = s => String(s).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
+function num(v){
+  if (typeof v === 'number') return v;
+  if (typeof v !== 'string' || !v.trim()) return NaN;
+  let t = v.replace(/[$\s%]/g,'');
+  if (/,\d{1,3}$/.test(t)) t = t.replace(/\./g,'').replace(',','.');
+  else t = t.replace(/,/g,'');
+  return /^-?\d+(\.\d+)?$/.test(t) ? parseFloat(t) : NaN;
+}
+const fmt = (n,d) => (n===null||isNaN(n)) ? '–' : n.toLocaleString('es-AR',{maximumFractionDigits: d ?? (Math.abs(n)<100?1:0), minimumFractionDigits: d ?? 0});
+const $fmt = n => isNaN(n) ? '–' : '$ ' + n.toLocaleString('es-AR',{maximumFractionDigits:0});
+const sum = a => a.reduce((x,y)=>x+(isNaN(y)?0:y),0);
+
+// Fecha: ISO, dd/mm/aaaa [hh:mm], /Date(…)/
+function parseFecha(v){
+  if (v===null||v===undefined||v==='') return null;
+  if (typeof v === 'number') return new Date(v > 1e11 ? v : v*1000);
+  const s = String(v).trim(); let m;
+  if ((m = s.match(/\/Date\((\d+)/))) return new Date(+m[1]);
+  if ((m = s.match(/^(\d{1,2})[\/-](\d{1,2})[\/-](\d{2,4})(?:[ T](\d{1,2}):(\d{2}))?/))){
+    const y = m[3].length===2 ? 2000+ +m[3] : +m[3];
+    return new Date(y, m[2]-1, +m[1], +(m[4]||0), +(m[5]||0));
+  }
+  const d = new Date(s); return isNaN(d) ? null : d;
+}
+const diaISO = d => d ? `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}` : '';
+// Duración en horas: acepta "hh:mm[:ss]", número de horas, o minutos/segundos según el nombre del campo
+function parseDuracion(v, col){
+  if (v===null||v===undefined||v==='') return NaN;
+  const m = String(v).match(/^(\d+):(\d{2})(?::(\d{2}))?$/);
+  if (m) return +m[1] + m[2]/60 + (m[3]||0)/3600;
+  const n = num(v); if (isNaN(n)) return NaN;
+  const c = norm(col||'');
+  return /seg|sec/.test(c) ? n/3600 : /min/.test(c) ? n/60 : n;
+}
+function parseHora(v){ const m = String(v??'').match(/(\d{1,2}):(\d{2})/); return m ? +m[1] + m[2]/60 : NaN; }
+
+/* ============ detección de campos y de qué fuente sirve para qué ============ */
+function mapearCampos(filas){
+  const cols = [...new Set(filas.slice(0,100).flatMap(Object.keys))];
+  const usadas = new Set(), map = {};
+  for (const [campo, palabras] of Object.entries(CONFIG.campos)){
+    const c = cols.find(c => !usadas.has(c) && palabras.some(p => norm(c).includes(p)));
+    if (c){ map[campo] = c; usadas.add(c); }
+  }
+  return map;
+}
+function normalizar(filas, map){
+  return filas.map(f => {
+    const o = {};
+    for (const [campo, col] of Object.entries(map)) o[campo] = f[col];
+    for (const k of ['litros','importe','km','odometro','puntaje','exceso','frenada','aceleracion','curva','litrosTramo']) if (k in o) o[k] = num(o[k]);
+    if ('ralenti' in o) o.ralenti = parseDuracion(o.ralenti, map.ralenti);
+    o._fecha = parseFecha(o.fecha);
+    o._dia = diaISO(o._fecha);
+    o._hora = !isNaN(parseHora(o.hora)) ? parseHora(o.hora)
+            : (o._fecha && /\d:\d\d/.test(String(o.fecha))) ? o._fecha.getHours() + o._fecha.getMinutes()/60 : NaN;
+    o.patente = o.patente != null ? String(o.patente).trim().toUpperCase() : undefined;
+    o.chofer = o.chofer != null ? String(o.chofer).trim() : undefined;
+    return o;
+  });
+}
+const ROLES = {
+  cargas:  m => m.litros && m.patente ? 3 + !!m.fecha + !!m.chofer + !!m.hora : 0,
+  km:      m => m.km && m.patente && m.fecha && !m.litros ? 3 + !!m.chofer : (m.km && m.patente && m.fecha ? 1 : 0),
+  ralenti: m => m.ralenti && m.patente ? 3 + !!m.fecha : 0,
+  manejo:  m => m.chofer && (m.puntaje || m.exceso || m.frenada || m.aceleracion) ? 3 + !!m.km + !!m.puntaje : 0,
+};
+let DATOS = null, FUENTES = {}, ELEGIDA = {}, tab = 'vivo', orden = {};
+
+function analizarFuentes(){
+  FUENTES = {};
+  for (const [nombre, filas] of Object.entries(DATOS.fuentes)){
+    const map = mapearCampos(filas);
+    FUENTES[nombre] = { map, filas: normalizar(filas, map) };
+  }
+  for (const rol of Object.keys(ROLES)){
+    if (ELEGIDA[rol] && FUENTES[ELEGIDA[rol]]) continue;
+    let mejor = null, pts = 0;
+    for (const [n, f] of Object.entries(FUENTES)){
+      const p = ROLES[rol](f.map); if (p > pts || (p === pts && p && f.filas.length > FUENTES[mejor].filas.length)){ mejor = n; pts = p; }
+    }
+    ELEGIDA[rol] = mejor;
+  }
+}
+function selectorFuente(rol){
+  const ops = Object.keys(FUENTES).map(n => `<option ${n===ELEGIDA[rol]?'selected':''}>${esc(n)}</option>`).join('');
+  return `<div class="fuente">Fuente: <select data-rol="${rol}"><option value="">(ninguna)</option>${ops}</select></div>`;
+}
+
+/* ============================== filtros ============================== */
+function filtrar(filas){
+  const d = $('fDesde').value, h = $('fHasta').value, p = $('fPatente').value, c = $('fChofer').value;
+  return filas.filter(f =>
+    (!d || !f._dia || f._dia >= d) && (!h || !f._dia || f._dia <= h) &&
+    (!p || f.patente === p) && (!c || f.chofer === c));
+}
+const rows = rol => ELEGIDA[rol] ? filtrar(FUENTES[ELEGIDA[rol]].filas) : [];
+const tiene = (rol, campo) => ELEGIDA[rol] && FUENTES[ELEGIDA[rol]].map[campo];
+
+function llenarFiltros(){
+  const todas = Object.values(FUENTES).flatMap(f => f.filas);
+  const llenar = (id, vals) => { const s=$(id), v=s.value;
+    s.innerHTML = '<option value="">Todos</option>' + [...new Set(vals.filter(Boolean))].sort().map(x=>`<option>${esc(x)}</option>`).join('');
+    s.value = v; };
+  llenar('fPatente', todas.map(f=>f.patente));
+  llenar('fChofer', todas.map(f=>f.chofer));
+}
+
+/* ============================== gráficos SVG ============================== */
+function barrasH(items, {valor, etiqueta, promedio, colorFn, fmtV=fmt, ancho=640}){
+  if (!items.length) return '<div class="vacio">Sin datos</div>';
+  const alto = 26, izq = 110, der = 70, W = ancho, H = items.length*alto + 24;
+  const max = Math.max(...items.map(valor), promedio||0) * 1.05 || 1;
+  const x = v => izq + (W-izq-der) * v / max;
+  let s = `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img">`;
+  items.forEach((it,i)=>{
+    const y = i*alto + 4, v = valor(it);
+    s += `<text x="${izq-8}" y="${y+15}" text-anchor="end" font-size="12" fill="#14212b">${esc(etiqueta(it))}</text>
+          <rect x="${izq}" y="${y+3}" width="${Math.max(x(v)-izq,1)}" height="${alto-10}" rx="3" fill="${colorFn?colorFn(it):'#0077b6'}"/>
+          <text x="${x(v)+6}" y="${y+15}" font-size="12" fill="#14212b">${fmtV(v)}</text>`;
+  });
+  if (promedio){ const px = x(promedio);
+    s += `<line x1="${px}" x2="${px}" y1="0" y2="${H-18}" stroke="#14212b" stroke-dasharray="4 3"/>
+          <text x="${px}" y="${H-4}" text-anchor="middle" font-size="11" fill="#66788a">promedio flota ${fmtV(promedio)}</text>`; }
+  return s + '</svg>';
+}
+
+function dispersion(items, {x, y, etiqueta, ancho=640, alto=320, ejeX, ejeY}){
+  if (items.length < 2) return '<div class="vacio">Se necesitan al menos 2 vehículos</div>';
+  const m = {l:56,r:20,t:14,b:40}, W=ancho, H=alto;
+  const mx = Math.max(...items.map(x))*1.1||1, my = Math.max(...items.map(y))*1.1||1;
+  const sx = v => m.l + (W-m.l-m.r)*v/mx, sy = v => H-m.b - (H-m.t-m.b)*v/my;
+  // recta de consumo promedio (litros/km de toda la flota)
+  const ratio = sum(items.map(y)) / sum(items.map(x));
+  let s = `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img">
+    <line x1="${m.l}" y1="${H-m.b}" x2="${W-m.r}" y2="${H-m.b}" stroke="#c9d3dc"/>
+    <line x1="${m.l}" y1="${m.t}" x2="${m.l}" y2="${H-m.b}" stroke="#c9d3dc"/>
+    <text x="${(W+m.l)/2}" y="${H-8}" text-anchor="middle" font-size="12" fill="#66788a">${ejeX}</text>
+    <text x="14" y="${(H-m.b)/2}" text-anchor="middle" font-size="12" fill="#66788a" transform="rotate(-90 14 ${(H-m.b)/2})">${ejeY}</text>
+    <line x1="${sx(0)}" y1="${sy(0)}" x2="${sx(mx)}" y2="${sy(Math.min(mx*ratio,my))}" stroke="#14212b" stroke-dasharray="4 3" opacity=".5"/>`;
+  for (let i=0;i<=4;i++){ const vx = mx*i/4, vy = my*i/4;
+    s += `<text x="${sx(vx)}" y="${H-m.b+16}" text-anchor="middle" font-size="10" fill="#66788a">${fmt(vx,0)}</text>
+          <text x="${m.l-6}" y="${sy(vy)+4}" text-anchor="end" font-size="10" fill="#66788a">${fmt(vy,0)}</text>`; }
+  items.forEach(it => { const arriba = y(it) > x(it)*ratio*(1+CONFIG.desvioAlerta/100);
+    s += `<circle cx="${sx(x(it))}" cy="${sy(y(it))}" r="6" fill="${arriba?'#d64545':'#0077b6'}" opacity=".85"><title>${esc(etiqueta(it))}: ${fmt(x(it))} km · ${fmt(y(it))} L</title></circle>
+          <text x="${sx(x(it))+8}" y="${sy(y(it))+4}" font-size="11" fill="#14212b">${esc(etiqueta(it))}</text>`; });
+  return s + '</svg>';
+}
+
+/* ============================== tablas ============================== */
+function tabla(id, cols, data, {alerta}={}){
+  if (!data.length) return '<div class="vacio">Sin registros</div>';
+  const o = orden[id];
+  if (o) data = data.slice().sort((a,b)=>{ const x=a[o.k], y=b[o.k];
+    const r = (typeof x==='number'&&typeof y==='number') ? (isNaN(x)?-Infinity:x)-(isNaN(y)?-Infinity:y) : String(x??'').localeCompare(String(y??''));
+    return o.asc ? r : -r; });
+  return `<div class="tabla-wrap"><table data-id="${id}"><thead><tr>${cols.map(c=>
+    `<th class="${c.n?'n':''}" data-k="${c.k}">${c.t}${o&&o.k===c.k?(o.asc?' ▲':' ▼'):''}</th>`).join('')}</tr></thead><tbody>${
+    data.slice(0,2000).map(r=>`<tr class="${alerta&&alerta(r)?'alerta':''}">${cols.map(c=>
+      `<td class="${c.n?'n':''}">${c.f ? c.f(r[c.k], r) : esc(r[c.k])}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+}
+function chipDesvio(d){
+  if (isNaN(d)) return '–';
+  const cls = d < -CONFIG.desvioAlerta ? 'bad' : d < -CONFIG.desvioAlerta/2 ? 'warn' : 'ok';
+  return `<span class="chip ${cls}">${d>0?'+':''}${fmt(d,0)}%</span>`;
+}
+
+/* ===================== cálculo: km y litros por vehículo ===================== */
+function kmPorVehiculoDia(modo){
+  // 1) fuente de recorridos (km por día) si existe
+  const out = [];
+  const odoCargas = () => tiene('cargas','odometro');
+  // Tramos calculados por el bot (odómetro GPS o declarado y validado)
+  if (modo==='consumo' && tiene('cargas','litrosTramo')){
+    rows('cargas').forEach(f => { if (f.patente && f.km > 0 && f.litrosTramo > 0)
+      out.push({patente:f.patente, dia:f._dia, km:f.km, lit:f.litrosTramo, chofer:f.chofer, gps: f.fuenteOdo==='GPS'}); });
+    return {datos: out, origen: 'tramos'};
+  }
+  if (ELEGIDA.km && !(modo==='consumo' && odoCargas())){
+    rows('km').forEach(f => { if (f.patente && !isNaN(f.km)) out.push({patente:f.patente, dia:f._dia, km:f.km, chofer:f.chofer}); });
+    return {datos: out, origen: 'recorridos'};
+  }
+  // 2) si no, se estima con el odómetro de las cargas (km entre cargas)
+  if (tiene('cargas','odometro')){
+    const por = {};
+    FUENTES[ELEGIDA.cargas].filas.filter(f=>f.patente && !isNaN(f.odometro) && f._fecha)
+      .forEach(f => (por[f.patente] ||= []).push(f));
+    const visibles = new Set(rows('cargas'));
+    for (const lista of Object.values(por)){
+      lista.sort((a,b)=>a._fecha-b._fecha);
+      for (let i=1;i<lista.length;i++){
+        const d = lista[i].odometro - lista[i-1].odometro;
+        if (d > 0 && d < 3000 && visibles.has(lista[i])) out.push({patente:lista[i].patente, dia:lista[i]._dia, km:d, chofer:lista[i].chofer, lit:lista[i].litros||0});
+      }
+    }
+    return {datos: out, origen: 'odometro'};
+  }
+  return {datos: [], origen: null};
+}
+
+/* =============================== VISTAS =============================== */
+function vistaVivo(){
+  const v = DATOS.vivo || [];
+  if (!v.length) return '<div class="aviso">Todavía no hay datos en vivo. Iniciá el bot del Centro de Monitoreo.</div>';
+  const cnt = e => v.filter(x=>x.estado===e).length;
+  const color = {'En movimiento':'ok','Ralentí':'warn','Detenido':'','Sin señal':'bad'};
+  const icono = {'En movimiento':'🟢','Ralentí':'🟠','Detenido':'⚪','Sin señal':'🔴'};
+  const hace = iso => { if (!iso) return '–'; const m = Math.round((Date.now()-new Date(iso))/60000);
+    return m < 1 ? 'recién' : m < 60 ? `hace ${m} min` : m < 1440 ? `hace ${Math.floor(m/60)} h ${m%60} min` : `hace ${Math.floor(m/1440)} días`; };
+  const filas = v.map(x => ({...x, _ord: ['Ralentí','En movimiento','Detenido','Sin señal'].indexOf(x.estado)}))
+                 .sort((a,b)=>a._ord-b._ord || String(a.patente).localeCompare(b.patente));
+  const hoy = diaISO(new Date());
+  const rec = ELEGIDA.km ? FUENTES[ELEGIDA.km].filas.filter(f=>f._dia===hoy) : [];
+  const kmHoy = Object.fromEntries(rec.map(f=>[f.patente, f]));
+  const lim = DATOS.vel_limite || 80;
+  return `<div class="kpis">
+    <div class="kpi"><div class="t">🟢 En movimiento</div><div class="v">${cnt('En movimiento')}</div></div>
+    <div class="kpi"><div class="t">🟠 En ralentí ahora</div><div class="v" style="color:${cnt('Ralentí')?'#b9770e':'inherit'}">${cnt('Ralentí')}</div><div class="s">motor encendido sin circular</div></div>
+    <div class="kpi"><div class="t">⚪ Detenidos</div><div class="v">${cnt('Detenido')}</div><div class="s">motor apagado</div></div>
+    <div class="kpi"><div class="t">🔴 Sin señal</div><div class="v">${cnt('Sin señal')}</div></div>
+    <div class="kpi"><div class="t">Km hoy (flota)</div><div class="v">${fmt(sum(rec.map(f=>f.km)),0)}</div><div class="s">ralentí hoy: ${fmt(sum(rec.map(f=>f.ralenti||0)),1)} h</div></div>
+  </div>
+  <div class="card"><h2>Estado de cada vehículo</h2><p class="sub">Se actualiza solo cada minuto · Exceso de velocidad: más de ${lim} km/h</p>
+  <div class="tabla-wrap"><table><thead><tr><th>Vehículo</th><th>Estado</th><th class="n">Velocidad</th><th class="n">Ralentí actual</th>
+    <th class="n">Km hoy</th><th class="n">Ralentí hoy</th><th class="n">Excesos hoy</th><th class="n">Odómetro</th><th>Última señal</th><th>Conductor</th><th>Mapa</th></tr></thead><tbody>
+  ${filas.map(x=>{ const h = kmHoy[x.patente] || {};
+    return `<tr class="${x.estado==='Ralentí'&&x.ralenti_min>=15?'alerta':''}"><td><b>${esc(x.patente)}</b></td>
+    <td><span class="chip ${color[x.estado]||''}">${icono[x.estado]||''} ${esc(x.estado)}</span></td>
+    <td class="n" style="color:${x.velocidad>lim?'#d64545':'inherit'}">${fmt(x.velocidad,0)} km/h</td>
+    <td class="n">${x.ralenti_min!=null?`<b style="color:${x.ralenti_min>=15?'#d64545':'#b9770e'}">${x.ralenti_min} min</b>`:'–'}</td>
+    <td class="n">${fmt(h.km,0)}</td><td class="n">${h.ralenti!=null&&!isNaN(h.ralenti)?fmt(h.ralenti,1)+' h':'–'}</td>
+    <td class="n">${h.exceso?`<span class="chip bad">${h.exceso}</span>`:(h.exceso===0?'0':'–')}</td>
+    <td class="n">${fmt(x.odometro,0)}</td><td>${hace(x.ultima)}</td><td>${esc(x.conductor)||'–'}</td>
+    <td>${x.lat&&x.lon?`<a href="https://www.google.com/maps?q=${x.lat},${x.lon}" target="_blank">Ver 📍</a>`:''}</td></tr>`; }).join('')}
+  </tbody></table></div></div>`;
+}
+
+function vistaConsumo(){
+  const cargas = rows('cargas'), {datos: kms, origen} = kmPorVehiculoDia('consumo');
+  const v = {};
+  cargas.forEach(f => { if (!f.patente) return; const o = v[f.patente] ||= {patente:f.patente, litros:0, importe:0, cargas:0, km:0};
+    o.litros += f.litros||0; o.importe += f.importe||0; o.cargas++; });
+  kms.forEach(k => { const o = v[k.patente] ||= {patente:k.patente, litros:0, importe:0, cargas:0, km:0}; o.km += k.km; o.litKm = (o.litKm||0) + (k.lit||0); });
+  const hayRalenti = !!ELEGIDA.ralenti;
+  rows('ralenti').forEach(f => { if (!f.patente || isNaN(f.ralenti)) return;
+    const o = v[f.patente] ||= {patente:f.patente, litros:0, importe:0, cargas:0, km:0}; o.ralenti = (o.ralenti||0) + f.ralenti; });
+  const lista = Object.values(v).map(o => ({...o,
+    l100: o.km>0 && (o.litKm??o.litros)>0 ? (o.litKm??o.litros)/o.km*100 : NaN,
+    kml:  (o.litKm??o.litros)>0 && o.km>0 ? o.km/(o.litKm??o.litros) : NaN,
+    pkm:  o.km>0 && o.importe>0 ? o.importe/o.km : NaN,
+    ralenti: hayRalenti ? (o.ralenti||0) : NaN,
+    lRalenti: hayRalenti ? (o.ralenti||0)*CONFIG.litrosHoraRalenti : NaN,
+    pRalenti: hayRalenti && o.litros>0 ? (o.ralenti||0)*CONFIG.litrosHoraRalenti/o.litros*100 : NaN }));
+  const totRal = sum(lista.map(o=>o.ralenti||0));
+  const hhmm = h => isNaN(h) ? '–' : `${Math.floor(h)}:${String(Math.round(h%1*60)).padStart(2,'0')} h`;
+  const validos = lista.filter(o=>!isNaN(o.kml));
+  const prom = sum(validos.map(o=>o.km)) / sum(validos.map(o=>o.litKm??o.litros));   // km por litro de la flota
+  lista.forEach(o => o.desvio = !isNaN(o.kml) ? (o.kml/prom - 1)*100 : NaN);
+  const totL = sum(lista.map(o=>o.litros)), totKm = sum(lista.map(o=>o.km)), totImp = sum(lista.map(o=>o.importe));
+  const peor = validos.slice().sort((a,b)=>a.kml-b.kml)[0];
+
+  let aviso = '';
+  if (!ELEGIDA.cargas) aviso = 'No encontré datos de cargas de combustible (litros por vehículo).';
+  else if (origen === 'tramos') aviso = 'Km por litro = km entre cargas ÷ litros cargados. Se usa el odómetro GPS del Centro de Monitoreo cuando está disponible y, si no, el que carga el chofer, descartando valores inventados (1234, 10000…). Los vehículos sin datos confiables muestran “–”.';
+  else if (origen === 'odometro') aviso = 'Km por litro calculado con el odómetro informado en cada carga de YPF en Ruta: km entre una carga y la siguiente ÷ litros cargados.';
+  else if (!origen) aviso = 'No encontré km recorridos ni odómetro: se muestran solo los litros. Agregá la vista de recorridos en config.env.';
+
+  return `${aviso?`<div class="aviso">${aviso}</div>`:''}
+  <div class="kpis">
+    <div class="kpi"><div class="t">Km recorridos</div><div class="v">${fmt(totKm,0)}</div></div>
+    <div class="kpi"><div class="t">Litros cargados</div><div class="v">${fmt(totL,0)}</div></div>
+    <div class="kpi"><div class="t">Rendimiento promedio flota</div><div class="v">${fmt(prom,2)} <small>km/L</small></div><div class="s">km recorridos por cada litro</div></div>
+    <div class="kpi"><div class="t">Gasto combustible</div><div class="v">${$fmt(totImp)}</div><div class="s">${totKm?$fmt(totImp/totKm)+' por km':''}</div></div>
+    <div class="kpi"><div class="t">Horas en ralentí</div><div class="v">${hayRalenti?hhmm(totRal):'–'}</div><div class="s">${hayRalenti?'≈ '+fmt(totRal*CONFIG.litrosHoraRalenti,0)+' L estimados sin circular':'sin datos del portal'}</div></div>
+    <div class="kpi"><div class="t">Vehículo que más consume</div><div class="v">${peor?esc(peor.patente):'–'}</div><div class="s">${peor?fmt(peor.kml,2)+' km/L ('+fmt(peor.desvio,0)+'% vs flota)':''}</div></div>
+  </div>
+  <div class="grid2">
+    <div class="card"><h2>Km por litro de cada vehículo</h2><p class="sub">Arriba los que más consumen (menos km por litro) · En rojo: rinden más de ${CONFIG.desvioAlerta}% menos que el promedio</p>
+      ${barrasH(validos.sort((a,b)=>a.kml-b.kml), {valor:o=>o.kml, etiqueta:o=>o.patente, promedio:prom, fmtV:v=>fmt(v,2),
+        colorFn:o=>o.desvio<-CONFIG.desvioAlerta?'#d64545':o.desvio<-CONFIG.desvioAlerta/2?'#e9a23b':'#0077b6'})}</div>
+    <div class="card"><h2>Km recorridos vs litros consumidos</h2><p class="sub">Los puntos por encima de la línea consumen más que el promedio</p>
+      ${dispersion(validos, {x:o=>o.km, y:o=>o.litKm??o.litros, etiqueta:o=>o.patente, ejeX:'Km recorridos', ejeY:'Litros'})}</div>
+  </div>
+  <div class="card"><h2>Horas en ralentí por vehículo</h2><p class="sub">Tiempo con el motor en marcha y el camión sin circular · Litros estimados a ${fmt(CONFIG.litrosHoraRalenti,1)} L/h (ajustable)</p>
+    <div class="filtros" style="margin:0 0 8px"><label>Litros por hora en ralentí <input type="number" step="0.1" min="0" id="lRal" value="${CONFIG.litrosHoraRalenti}"></label></div>
+    ${hayRalenti ? barrasH(lista.filter(o=>o.ralenti>0).sort((a,b)=>b.ralenti-a.ralenti), {valor:o=>o.ralenti, etiqueta:o=>o.patente, ancho:1300,
+        promedio: totRal/Math.max(lista.filter(o=>o.ralenti>0).length,1), fmtV:hhmm,
+        colorFn:o=>o.pRalenti>15?'#d64545':o.pRalenti>8?'#e9a23b':'#0077b6'})
+      : '<div class="aviso">El portal todavía no envió horas de ralentí (motor encendido sin circular). Si YPF Ruta lo muestra en otra pantalla, agregá su dirección en URLS_DATOS.</div>'}
+    ${selectorFuente('ralenti')}</div>
+  <div class="card"><h2>Detalle por vehículo</h2>
+    ${tabla('consumo', [
+      {k:'patente',t:'Vehículo'}, {k:'km',t:'Km',n:1,f:v=>fmt(v,0)}, {k:'litros',t:'Litros',n:1,f:v=>fmt(v,0)},
+      {k:'kml',t:'Km por litro',n:1,f:v=>`<b>${fmt(v,2)}</b>`},
+      {k:'desvio',t:'vs flota',n:1,f:chipDesvio}, {k:'ralenti',t:'Horas ralentí',n:1,f:hhmm}, {k:'lRalenti',t:'Litros en ralentí ≈',n:1,f:v=>fmt(v,0)}, {k:'pRalenti',t:'% del combustible',n:1,f:v=>isNaN(v)?'–':`<span class="chip ${v>15?'bad':v>8?'warn':'ok'}">${fmt(v,0)}%</span>`},
+      {k:'cargas',t:'Cargas',n:1}, {k:'importe',t:'Importe',n:1,f:$fmt}, {k:'pkm',t:'$/km',n:1,f:v=>fmt(v,1)},
+    ], lista, {alerta:r=>r.desvio<-CONFIG.desvioAlerta})}
+    ${selectorFuente('cargas')}${selectorFuente('km')}
+  </div>`;
+}
+
+function vistaKm(){
+  const {datos: kms, origen} = kmPorVehiculoDia();
+  if (!kms.length) return `<div class="aviso">No encontré km recorridos por vehículo y día. Cuando tengamos la vista de recorridos del portal la agrego en config.env.</div>${selectorFuente('km')}`;
+  const dias = [...new Set(kms.map(k=>k.dia))].filter(Boolean).sort();
+  const m = {};
+  kms.forEach(k => { const o = m[k.patente] ||= {patente:k.patente, dias:{}}; o.dias[k.dia] = (o.dias[k.dia]||0) + k.km; });
+  const lista = Object.values(m).map(o => { const vals = Object.values(o.dias);
+    return {...o, total: sum(vals), diasActivo: vals.filter(v=>v>0).length, prom: sum(vals)/Math.max(vals.filter(v=>v>0).length,1), max: Math.max(...vals)}; })
+    .sort((a,b)=>b.prom-a.prom);
+  const promFlota = sum(lista.map(o=>o.total)) / Math.max(sum(lista.map(o=>o.diasActivo)),1);
+  const maxCelda = Math.max(...lista.flatMap(o=>Object.values(o.dias)), 1);
+  const color = v => v ? `rgba(0,119,182,${0.12 + 0.75*v/maxCelda})` : 'transparent';
+  const corto = d => d.slice(8,10)+'/'+d.slice(5,7);
+
+  return `${origen==='odometro'?'<div class="aviso">Km estimados por odómetro entre cargas: se asignan al día de la carga, no al día exacto en que se recorrieron.</div>':''}
+  <div class="kpis">
+    <div class="kpi"><div class="t">Km totales</div><div class="v">${fmt(sum(lista.map(o=>o.total)),0)}</div><div class="s">${dias.length} días</div></div>
+    <div class="kpi"><div class="t">Promedio por camión por día</div><div class="v">${fmt(promFlota,0)} <small>km</small></div></div>
+    <div class="kpi"><div class="t">Más km por día</div><div class="v">${esc(lista[0]?.patente)}</div><div class="s">${fmt(lista[0]?.prom,0)} km/día</div></div>
+    <div class="kpi"><div class="t">Menos km por día</div><div class="v">${esc(lista.at(-1)?.patente)}</div><div class="s">${fmt(lista.at(-1)?.prom,0)} km/día</div></div>
+  </div>
+  <div class="card"><h2>Promedio de km por día trabajado</h2><p class="sub">Solo cuenta los días en que el camión se movió</p>
+    ${barrasH(lista, {valor:o=>o.prom, etiqueta:o=>o.patente, promedio:promFlota, ancho:1300})}</div>
+  <div class="card"><h2>Km por camión y por día</h2><p class="sub">Más oscuro = más km</p>
+    <div class="tabla-wrap"><table class="heat"><thead><tr><th>Vehículo</th>${dias.map(d=>`<th class="n">${corto(d)}</th>`).join('')}<th class="n">Total</th><th class="n">Prom/día</th></tr></thead>
+    <tbody>${lista.map(o=>`<tr><td><b>${esc(o.patente)}</b></td>${dias.map(d=>`<td class="n" style="background:${color(o.dias[d])}">${o.dias[d]?fmt(o.dias[d],0):''}</td>`).join('')}
+      <td class="n"><b>${fmt(o.total,0)}</b></td><td class="n">${fmt(o.prom,0)}</td></tr>`).join('')}</tbody></table></div>
+    ${selectorFuente('km')}</div>`;
+}
+
+function vistaCargas(){
+  const c = rows('cargas');
+  if (!c.length) return `<div class="aviso">No encontré datos de cargas.</div>${selectorFuente('cargas')}`;
+  const fuera = f => !isNaN(f._hora) && (f._hora < CONFIG.horarioDesde || f._hora >= CONFIG.horarioHasta);
+  const finde = f => f._fecha && [0,6].includes(f._fecha.getDay());
+  // vehículo habitual de cada chofer = el que más carga
+  const porChofer = {};
+  c.forEach(f => { if (!f.chofer) return; const o = porChofer[f.chofer] ||= {chofer:f.chofer, cargas:0, litros:0, importe:0, pat:{}, fuera:0};
+    o.cargas++; o.litros += f.litros||0; o.importe += f.importe||0; o.pat[f.patente] = (o.pat[f.patente]||0)+1; if (fuera(f)) o.fuera++; });
+  const choferes = Object.values(porChofer).map(o => ({...o,
+    vehiculos: Object.entries(o.pat).sort((a,b)=>b[1]-a[1]).map(([p,n])=>`${p} (${n})`).join(', '),
+    nVeh: Object.keys(o.pat).length, habitual: Object.entries(o.pat).sort((a,b)=>b[1]-a[1])[0]?.[0]}));
+  const habitual = Object.fromEntries(choferes.map(o=>[o.chofer,o.habitual]));
+  const detalle = c.map(f => ({...f, hora: !isNaN(f._hora) ? `${String(Math.floor(f._hora)).padStart(2,'0')}:${String(Math.round(f._hora%1*60)).padStart(2,'0')}` : '',
+    fechaTxt: f._fecha ? f._fecha.toLocaleDateString('es-AR') : (f.fecha??''),
+    obs: [fuera(f)?'Fuera de horario':'', finde(f)?'Fin de semana':'', f.chofer && habitual[f.chofer] && f.patente!==habitual[f.chofer]?'Otro vehículo':''].filter(Boolean).join(' · '),
+    _orden: f._fecha ? f._fecha.getTime() : 0 })).sort((a,b)=>b._orden-a._orden);
+  // cargas por hora del día
+  const horas = Array.from({length:24},(_,h)=>({h, n:c.filter(f=>Math.floor(f._hora)===h).length}));
+  const maxH = Math.max(...horas.map(x=>x.n),1);
+  const hist = `<svg viewBox="0 0 640 170" width="100%">${horas.map(x=>{ const hgt = 120*x.n/maxH, xx = 20+x.h*25;
+    const malo = x.h < CONFIG.horarioDesde || x.h >= CONFIG.horarioHasta;
+    return `<rect x="${xx}" y="${130-hgt}" width="20" height="${hgt}" rx="2" fill="${malo?'#d64545':'#0077b6'}"><title>${x.h}:00 · ${x.n} cargas</title></rect>
+      ${x.n?`<text x="${xx+10}" y="${126-hgt}" text-anchor="middle" font-size="10">${x.n}</text>`:''}
+      <text x="${xx+10}" y="146" text-anchor="middle" font-size="10" fill="#66788a">${x.h}</text>`; }).join('')}
+    <text x="320" y="164" text-anchor="middle" font-size="11" fill="#66788a">Hora del día (en rojo: fuera de ${CONFIG.horarioDesde} a ${CONFIG.horarioHasta} h)</text></svg>`;
+  const nFuera = c.filter(fuera).length;
+
+  return `<div class="kpis">
+    <div class="kpi"><div class="t">Cargas</div><div class="v">${fmt(c.length,0)}</div></div>
+    <div class="kpi"><div class="t">Litros</div><div class="v">${fmt(sum(c.map(f=>f.litros)),0)}</div><div class="s">${fmt(sum(c.map(f=>f.litros))/c.length,1)} L por carga</div></div>
+    <div class="kpi"><div class="t">Fuera de horario</div><div class="v" style="color:${nFuera?'#d64545':'inherit'}">${fmt(nFuera,0)}</div><div class="s">fuera de ${CONFIG.horarioDesde} a ${CONFIG.horarioHasta} h</div></div>
+    <div class="kpi"><div class="t">Choferes que cargaron</div><div class="v">${choferes.length}</div></div>
+  </div>
+  <div class="filtros">
+    <label>Horario permitido desde <input type="number" min="0" max="23" id="hDesde" value="${CONFIG.horarioDesde}"></label>
+    <label>hasta <input type="number" min="1" max="24" id="hHasta" value="${CONFIG.horarioHasta}"></label>
+  </div>
+  <div class="grid2">
+    <div class="card"><h2>¿A qué hora se carga?</h2><p class="sub">Cantidad de cargas por hora</p>${hist}</div>
+    <div class="card"><h2>Quién carga y en qué vehículos</h2><p class="sub">Entre paréntesis: cantidad de cargas en cada vehículo</p>
+      ${tabla('choferesCarga', [{k:'chofer',t:'Chofer'},{k:'cargas',t:'Cargas',n:1},{k:'litros',t:'Litros',n:1,f:v=>fmt(v,0)},
+        {k:'nVeh',t:'Vehículos',n:1},{k:'vehiculos',t:'Detalle vehículos'},{k:'fuera',t:'Fuera horario',n:1,f:v=>v?`<span class="chip bad">${v}</span>`:'0'}], choferes)}</div>
+  </div>
+  <div class="card"><h2>Detalle de cargas</h2><p class="sub">Resaltadas: fuera de horario, fin de semana o en un vehículo distinto al habitual del chofer</p>
+    ${tabla('cargas', [{k:'fechaTxt',t:'Fecha'},{k:'hora',t:'Hora'},{k:'chofer',t:'Chofer'},{k:'patente',t:'Vehículo'},
+      {k:'litros',t:'Litros',n:1,f:v=>fmt(v,1)},{k:'importe',t:'Importe',n:1,f:$fmt},{k:'producto',t:'Producto'},{k:'estacion',t:'Estación'},
+      {k:'obs',t:'Observación',f:v=>v?`<span class="chip warn">${esc(v)}</span>`:''}], detalle, {alerta:r=>!!r.obs})}
+    ${selectorFuente('cargas')}</div>`;
+}
+
+function vistaChoferes(){
+  const m = rows('manejo');
+  if (!m.length) return `<div class="aviso">Todavía no tengo datos de manejo (excesos de velocidad, frenadas, aceleraciones o puntaje).
+    Si YPF Ruta tiene una pantalla de conducción o telemetría, copiá su dirección en <b>URLS_DATOS</b> dentro de config.env y la sumo al ranking.</div>${selectorFuente('manejo')}`;
+  const p = {};
+  const sinChofer = m.every(f => !f.chofer);
+  m.forEach(f => { const quien = f.chofer || f.patente; if (!quien) return; const o = p[quien] ||= {chofer:quien, km:0, exceso:0, frenada:0, aceleracion:0, curva:0, pSum:0, pN:0, patentes:new Set()};
+    o.km += f.km||0; for (const k of ['exceso','frenada','aceleracion','curva']) o[k] += f[k]||0;
+    if (!isNaN(f.puntaje)) { o.pSum += f.puntaje; o.pN++; } if (f.patente) o.patentes.add(f.patente); });
+  const W = CONFIG.pesos;
+  const lista = Object.values(p).map(o => {
+    const eventos = o.exceso + o.frenada + o.aceleracion + o.curva;
+    const por100 = o.km > 0 ? eventos / o.km * 100 : NaN;
+    const penal = o.km > 0 ? (o.exceso*W.exceso + o.frenada*W.frenada + o.aceleracion*W.aceleracion + o.curva*W.curva) / o.km * 100 : NaN;
+    const puntaje = o.pN ? o.pSum/o.pN : (!isNaN(penal) ? Math.max(0, 100 - penal) : NaN);
+    return {...o, eventos, por100, puntaje, vehiculos:[...o.patentes].join(', ')};
+  }).sort((a,b)=>(isNaN(b.puntaje)?-1:b.puntaje)-(isNaN(a.puntaje)?-1:a.puntaje));
+  lista.forEach((o,i)=>o.pos=i+1);
+  const medalla = i => ['🥇','🥈','🥉'][i-1] || i;
+  const usaPortal = lista.some(o=>o.pN);
+  const color = v => v>=80?'#2a9d8f':v>=60?'#e9a23b':'#d64545';
+
+  return `${sinChofer?'<div class="aviso">El portal no informa el chofer de cada vehículo: el ranking se muestra por vehículo. Si asignás choferes en el Centro de Monitoreo (llave o tarjeta de conductor) aparecen acá.</div>':''}<div class="aviso">${usaPortal ? 'Puntaje informado por YPF Ruta.' :
+    `Puntaje calculado: 100 menos penalización por cada 100 km (exceso de velocidad ×${W.exceso}, frenada brusca ×${W.frenada}, aceleración brusca ×${W.aceleracion}, curva/giro brusco ×${W.curva}).`}</div>
+  <div class="kpis">
+    <div class="kpi"><div class="t">Mejor chofer</div><div class="v">${esc(lista[0]?.chofer)}</div><div class="s">${fmt(lista[0]?.puntaje,0)} puntos</div></div>
+    <div class="kpi"><div class="t">A mejorar</div><div class="v">${esc(lista.at(-1)?.chofer)}</div><div class="s">${fmt(lista.at(-1)?.puntaje,0)} puntos</div></div>
+    <div class="kpi"><div class="t">Excesos de velocidad</div><div class="v">${fmt(sum(lista.map(o=>o.exceso)),0)}</div></div>
+    <div class="kpi"><div class="t">Frenadas + aceleraciones bruscas</div><div class="v">${fmt(sum(lista.map(o=>o.frenada+o.aceleracion)),0)}</div></div>
+  </div>
+  <div class="grid2">
+    <div class="card"><h2>Ranking de manejo</h2><p class="sub">Verde ≥ 80 · Amarillo 60–79 · Rojo &lt; 60</p>
+      ${barrasH(lista.filter(o=>!isNaN(o.puntaje)), {valor:o=>o.puntaje, etiqueta:o=>o.chofer, colorFn:o=>color(o.puntaje), fmtV:v=>fmt(v,0)})}</div>
+    <div class="card"><h2>Detalle por chofer</h2>
+      ${tabla('manejo', [{k:'pos',t:'#',f:medalla},{k:'chofer',t:'Chofer'},{k:'puntaje',t:'Puntaje',n:1,f:v=>isNaN(v)?'–':`<b style="color:${color(v)}">${fmt(v,0)}</b>`},
+        {k:'km',t:'Km',n:1,f:v=>fmt(v,0)},{k:'exceso',t:'Excesos vel.',n:1,f:v=>fmt(v,0)},{k:'frenada',t:'Frenadas',n:1,f:v=>fmt(v,0)},
+        {k:'aceleracion',t:'Aceleraciones',n:1,f:v=>fmt(v,0)},{k:'por100',t:'Eventos/100km',n:1,f:v=>fmt(v,1)},{k:'vehiculos',t:'Vehículos'}], lista)}
+      ${selectorFuente('manejo')}</div>
+  </div>`;
+}
+
+/* ============================== render / eventos ============================== */
+const VISTAS = {vivo: vistaVivo, consumo: vistaConsumo, km: vistaKm, cargas: vistaCargas, choferes: vistaChoferes};
+function render(){
+  if (!DATOS) return;
+  const act = new Date(DATOS.actualizado), viejo = (Date.now()-act)/60000 > (DATOS.intervalo_min||15)*2+5;
+  const e = $('estado'); e.textContent = `Actualizado ${act.toLocaleString('es-AR',{hour12:false})}${viejo?' · ⚠ datos desactualizados':''}`; e.classList.toggle('viejo', viejo);
+  const scroll = window.scrollY;
+  $('vista').innerHTML = VISTAS[tab]();
+  window.scrollTo(0, scroll);
+}
+
+document.addEventListener('click', ev => {
+  const b = ev.target.closest('nav button');
+  if (b){ tab = b.dataset.t; document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('on', x===b)); render(); return; }
+  const th = ev.target.closest('th[data-k]');
+  if (th){ const id = th.closest('table').dataset.id, k = th.dataset.k; if (!id) return;
+    orden[id] = {k, asc: orden[id]?.k===k ? !orden[id].asc : false}; render(); }
+});
+document.addEventListener('change', ev => {
+  const t = ev.target;
+  if (t.dataset.rol){ ELEGIDA[t.dataset.rol] = t.value || null; render(); }
+  else if (t.id==='lRal'){ CONFIG.litrosHoraRalenti = +t.value || 0; render(); }
+  else if (t.id==='hDesde' || t.id==='hHasta'){ CONFIG.horarioDesde = +$('hDesde').value; CONFIG.horarioHasta = +$('hHasta').value; render(); }
+  else if (t.closest('.filtros')) render();
+});
+
+function recibir(d){
+  DATOS = d; analizarFuentes(); llenarFiltros();
+  if (!$('fDesde').value){ // por defecto: últimos 30 días con datos
+    const dias = Object.values(FUENTES).flatMap(f=>f.filas.map(r=>r._dia)).filter(Boolean).sort();
+    if (dias.length){ const fin = new Date(dias.at(-1)+'T00:00'); const ini = new Date(fin); ini.setDate(ini.getDate()-29);
+      $('fDesde').value = diaISO(ini); $('fHasta').value = dias.at(-1); }
+  }
+  render();
+}
+function cargar(){
+  if (window.NUBE) return NUBE.cargar(() => recibir(window.DATOS_YPF),
+    () => { const e=$('estado'); e.textContent='Todavía no hay datos publicados'; e.classList.add('viejo'); });
+  const s = document.createElement('script');
+  s.src = 'datos.js?t=' + Date.now();
+  s.onload = () => { s.remove(); if (window.DATOS_YPF) recibir(window.DATOS_YPF); };
+  s.onerror = () => { s.remove(); const e=$('estado'); e.textContent='No se encontró datos.js — ¿está corriendo el bot?'; e.classList.add('viejo'); };
+  document.body.appendChild(s);
+}
+cargar();
+setInterval(cargar, CONFIG.refrescoSeg*1000);
+</script>
+</body>
+</html>

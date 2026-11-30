@@ -1,0 +1,1397 @@
+"""
+Bot YPF Ruta -> Tablero de comando (Aqua Vita - Logística)
+
+Qué hace:
+  1. Abre Chrome, inicia sesión en analiticaruta.com con el usuario y la clave
+     guardados en el archivo config.env (en TU PC, nunca en el código).
+  2. Entra a "Uso de flota" y captura los datos que el portal descarga
+     (respuestas JSON de su API interna) y las tablas que se ven en pantalla.
+  3. Guarda todo en datos.js, que lee el tablero (dashboard.html).
+  4. Repite cada INTERVALO_MIN minutos.
+
+Además guarda en la carpeta "captura/" las respuestas crudas del portal,
+para poder ajustar el tablero a los campos reales.
+
+Uso:
+  python ypf_ruta_bot.py            -> corre en bucle
+  python ypf_ruta_bot.py --una-vez  -> una sola actualización (para probar)
+  python ypf_ruta_bot.py --ver      -> muestra el navegador (para ver qué pasa)
+"""
+
+import json
+import os
+import re
+import sys
+import time
+from datetime import datetime
+from io import StringIO
+from pathlib import Path
+
+from dotenv import load_dotenv
+from selenium import webdriver
+from selenium.common.exceptions import TimeoutException, WebDriverException
+from selenium.webdriver.common.by import By
+from selenium.webdriver.common.keys import Keys
+from selenium.webdriver.support import expected_conditions as EC
+from selenium.webdriver.support.ui import WebDriverWait
+
+BASE = Path(__file__).resolve().parent
+load_dotenv(BASE / "config.env")
+
+USUARIO = os.getenv("YPF_USUARIO", "").strip()
+CLAVE = os.getenv("YPF_CLAVE", "").strip()
+INTERVALO_MIN = int(os.getenv("INTERVALO_MIN", "15"))
+def limpiar_url(u):
+    """Corrige errores comunes al pegar direcciones: comillas, espacios, falta de https://"""
+    u = u.strip().strip('"').strip("'").replace(" ", "")
+    if u and not u.lower().startswith(("http://", "https://")):
+        u = "https://" + u
+    return u
+
+
+URL_LOGIN = limpiar_url(os.getenv("URL_LOGIN", "https://www.analiticaruta.com/"))
+# Una o varias vistas del portal (uso de flota, cargas, manejo...).
+# Se leen directo de config.env para aceptar direcciones en varias líneas,
+# separadas por coma o espacio, aunque haya texto de más.
+def leer_urls_datos():
+    texto = ""
+    try:
+        texto = (BASE / "config.env").read_text(encoding="utf-8", errors="ignore")
+    except FileNotFoundError:
+        pass
+    m = re.search(r"^URLS?_DATOS\s*=(.*?)(?=^[A-Z_]+\s*=|\Z)", texto, re.S | re.M)
+    bloque = m.group(1) if m else ""
+    urls = re.findall(r"https?://[^\s,;\"']+", bloque)
+    vistos, salida = set(), []
+    for u in urls:
+        if u not in vistos:
+            vistos.add(u)
+            salida.append(u)
+    return salida or ["https://www.analiticaruta.com/Dashboard/Index?view=FleetUse"]
+
+
+URLS_DATOS = leer_urls_datos()
+ESPERA_CARGA_SEG = int(os.getenv("ESPERA_CARGA_SEG", "15"))
+
+DIR_CAPTURA = BASE / "captura"
+ARCHIVO_DATOS = BASE / "datos.js"
+ARCHIVO_LOG = BASE / "bot.log"
+
+VER_NAVEGADOR = "--ver" in sys.argv
+UNA_VEZ = "--una-vez" in sys.argv
+
+
+# ----------------------------------------------------------------- utilidades
+def log(msg):
+    linea = f"[{datetime.now():%Y-%m-%d %H:%M:%S}] {msg}"
+    print(linea)
+    with open(ARCHIVO_LOG, "a", encoding="utf-8") as f:
+        f.write(linea + "\n")
+
+
+def cerrar_chrome_del_bot():
+    """Cierra los Chrome que hayan quedado abiertos de una corrida anterior del bot
+    (solo los que usan la carpeta perfil_chrome; el Chrome personal no se toca)."""
+    import subprocess
+    if os.name != "nt":
+        return
+    ps = ("Get-CimInstance Win32_Process -Filter \"Name='chrome.exe'\" | "
+          "Where-Object { $_.CommandLine -like '*perfil_chrome*' } | "
+          "ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }")
+    try:
+        subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, timeout=30)
+    except Exception:
+        pass
+    time.sleep(2)
+    for f in ("lockfile", "SingletonLock", "SingletonCookie", "SingletonSocket", "DevToolsActivePort"):
+        try:
+            (BASE / "perfil_chrome" / f).unlink()
+        except Exception:
+            pass
+
+
+def crear_driver():
+    for intento in range(3):
+        try:
+            return _crear_driver()
+        except WebDriverException as e:
+            log(f"Chrome no arrancó (intento {intento + 1}/3): {str(e).splitlines()[0][:120]} — cerrando Chrome viejo del bot")
+            cerrar_chrome_del_bot()
+            time.sleep(3)
+    return _crear_driver()
+
+
+def _crear_driver():
+    opts = webdriver.ChromeOptions()
+    if not VER_NAVEGADOR:
+        opts.add_argument("--headless=new")
+    opts.add_argument("--window-size=1600,1000")
+    opts.add_argument("--disable-gpu")
+    opts.add_argument("--lang=es-AR")
+    if os.name != "nt":  # en la nube (Linux / GitHub Actions)
+        opts.add_argument("--no-sandbox")
+        opts.add_argument("--disable-dev-shm-usage")
+        opts.add_argument("--password-store=basic")  # cookies portables entre corridas
+    # Perfil propio del bot: mantiene la sesión entre corridas
+    opts.add_argument(f"--user-data-dir={BASE / 'perfil_chrome'}")
+    # Registro de red para capturar las respuestas de la API del portal
+    opts.set_capability("goog:loggingPrefs", {"performance": "ALL"})
+    driver = webdriver.Chrome(options=opts)
+    driver.execute_cdp_cmd("Network.enable", {})
+    return driver
+
+
+def visible(el):
+    try:
+        return el.is_displayed() and el.is_enabled()
+    except WebDriverException:
+        return False
+
+
+# ------------------------------------------------------------------- login
+def hay_formulario_login(driver):
+    return any(visible(e) for e in driver.find_elements(By.CSS_SELECTOR, "input[type=password]"))
+
+
+def boton_sign_in(driver):
+    """Pantalla previa de monitoreoruta.com: botón 'Sign in' que lleva al login de YPF."""
+    for sel in ("#smalActionLogin", "button.signin-button"):
+        for e in driver.find_elements(By.CSS_SELECTOR, sel):
+            if visible(e):
+                return e
+    return None
+
+
+def clic_boton(driver, textos):
+    """Hace clic en el primer botón visible cuyo texto contenga alguna de las palabras."""
+    for e in driver.find_elements(By.CSS_SELECTOR, "button, input[type=submit], a[role=button], [type=button]"):
+        try:
+            t = (e.text or e.get_attribute("value") or "").strip().lower()
+        except WebDriverException:
+            continue
+        if visible(e) and any(x in t for x in textos):
+            try:
+                e.click()
+            except WebDriverException:
+                driver.execute_script("arguments[0].click();", e)
+            return True
+    return False
+
+
+def campo_email_solo(driver):
+    """Primer paso del login de YPF: solo pide email (sin campo de contraseña visible)."""
+    if hay_formulario_login(driver):
+        return None
+    for e in driver.find_elements(By.CSS_SELECTOR, "input[type=email], input[type=text], input:not([type])"):
+        if visible(e):
+            return e
+    return None
+
+
+SSO_YPF_EN_RUTA = "https://produccionypfyer.everilion.com/ilionMVC/custom/YPF/AuthServices/SignIn"
+
+
+def asegurar_sesion(driver, url):
+    """Si la página pide login, lo resuelve: botón 'Sign in' -> email -> Continuar -> contraseña."""
+    # El portal YPF en Ruta (everilion) no acepta el usuario en su propio login:
+    # hay que entrar por el login unificado de YPF (ssoaut.ypf.com).
+    if "everilion.com" in driver.current_url and "Account/Login" in driver.current_url:
+        log("YPF en Ruta: entrando por el login unificado de YPF...")
+        driver.get(SSO_YPF_EN_RUTA)
+        time.sleep(4)
+    btn = boton_sign_in(driver)
+    if btn:
+        log("Pantalla de inicio: entrando al login de YPF...")
+        btn.click()
+        try:  # espera el campo de email o el de contraseña
+            WebDriverWait(driver, 25).until(lambda d: hay_formulario_login(d) or campo_email_solo(d))
+        except TimeoutException:
+            driver.save_screenshot(str(DIR_CAPTURA / "error_login_ypf.png"))
+            raise RuntimeError("No apareció el login de YPF. Mirá captura/error_login_ypf.png")
+
+    if "id.ypf.com" not in driver.current_url and not hay_formulario_login(driver):
+        return False  # ya hay sesión
+
+    # Paso 1: email + Continuar
+    email = campo_email_solo(driver)
+    if email:
+        if not USUARIO or not CLAVE:
+            raise SystemExit("Falta YPF_USUARIO o YPF_CLAVE en config.env")
+        log("Login YPF paso 1: email")
+        email.clear()
+        email.send_keys(USUARIO)
+        if not clic_boton(driver, ["continuar", "siguiente", "next", "continue"]):
+            email.send_keys(Keys.ENTER)
+        try:
+            WebDriverWait(driver, 25).until(lambda d: hay_formulario_login(d))
+        except TimeoutException:
+            driver.save_screenshot(str(DIR_CAPTURA / "error_login_ypf.png"))
+            raise RuntimeError("Después del email no apareció la contraseña. Mirá captura/error_login_ypf.png")
+
+    # Paso 2: contraseña
+    if hay_formulario_login(driver):
+        log("Login YPF paso 2: contraseña")
+        clave_el = next(e for e in driver.find_elements(By.CSS_SELECTOR, "input[type=password]") if visible(e))
+        # si el formulario también muestra el usuario vacío, lo completa
+        for e in driver.find_elements(By.CSS_SELECTOR, "input[type=email], input[type=text]"):
+            if visible(e) and not e.get_attribute("value"):
+                e.send_keys(USUARIO)
+        clave_el.clear()
+        clave_el.send_keys(CLAVE)
+        time.sleep(0.5)
+        if not clic_boton(driver, ["iniciar", "ingresar", "entrar", "sign in", "log in", "login"]):
+            clave_el.send_keys(Keys.ENTER)
+        try:
+            WebDriverWait(driver, 40).until(lambda d: "id.ypf.com" not in d.current_url and "ssoaut.ypf.com" not in d.current_url and not hay_formulario_login(d))
+        except TimeoutException:
+            driver.save_screenshot(str(DIR_CAPTURA / "error_login_ypf.png"))
+            raise RuntimeError("El login de YPF no terminó (¿clave incorrecta o pide un código?). "
+                               "Mirá captura/error_login_ypf.png")
+        log("Sesión iniciada")
+        driver.get_log("performance")
+        driver.get(url)
+        time.sleep(3)
+        return True
+    return False
+
+
+def iniciar_sesion(driver):
+    if not USUARIO or not CLAVE:
+        raise SystemExit("Falta YPF_USUARIO o YPF_CLAVE en config.env")
+
+    clave_el = next(e for e in driver.find_elements(By.CSS_SELECTOR, "input[type=password]") if visible(e))
+    # El campo de usuario es el último input de texto/email visible antes de la clave
+    candidatos = [
+        e for e in driver.find_elements(
+            By.CSS_SELECTOR,
+            "input[type=text], input[type=email], input:not([type])",
+        )
+        if visible(e)
+    ]
+    if not candidatos:
+        raise RuntimeError("No encontré el campo de usuario en la pantalla de login")
+    usuario_el = candidatos[0]
+    for c in candidatos:  # el más cercano por encima de la clave
+        if c.location["y"] <= clave_el.location["y"]:
+            usuario_el = c
+
+    usuario_el.clear()
+    usuario_el.send_keys(USUARIO)
+    clave_el.clear()
+    clave_el.send_keys(CLAVE)
+    clave_el.send_keys(Keys.ENTER)
+    log("Login enviado, esperando...")
+
+    try:
+        WebDriverWait(driver, 30).until(lambda d: not hay_formulario_login(d))
+    except TimeoutException:
+        driver.save_screenshot(str(DIR_CAPTURA / f"error_login_{nombre_vista(driver.current_url)[:40].replace('/', '_')}.png"))
+        raise RuntimeError(
+            "El login no avanzó (¿usuario/clave incorrectos o hay captcha?). "
+            "Mirá captura/error_login.png"
+        )
+    log("Sesión iniciada")
+
+
+# --------------------------------------------------------- captura de datos
+def respuestas_json(driver):
+    """Lee el registro de red y devuelve [(url, cuerpo_json)] de las respuestas JSON."""
+    vistos, salida = set(), []
+    for entrada in driver.get_log("performance"):
+        try:
+            m = json.loads(entrada["message"])["message"]
+        except (KeyError, ValueError):
+            continue
+        if m.get("method") != "Network.responseReceived":
+            continue
+        p = m["params"]
+        r = p["response"]
+        tipo = (r.get("mimeType") or "").lower()
+        if "json" not in tipo and p.get("type") not in ("XHR", "Fetch"):
+            continue
+        rid = p["requestId"]
+        if rid in vistos:
+            continue
+        vistos.add(rid)
+        try:
+            body = driver.execute_cdp_cmd("Network.getResponseBody", {"requestId": rid})
+            texto = body.get("body", "")
+            salida.append((r["url"], json.loads(texto)))
+        except Exception:
+            continue  # no era JSON o el cuerpo ya no está disponible
+    return salida
+
+
+def listas_de_registros(obj, ruta="raiz"):
+    """Busca recursivamente listas de diccionarios (filas de datos) dentro de un JSON."""
+    encontrados = []
+    if isinstance(obj, list) and obj and all(isinstance(x, dict) for x in obj[:20]):
+        encontrados.append((ruta, obj))
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            encontrados += listas_de_registros(v, f"{ruta}.{k}")
+    elif isinstance(obj, list):
+        for i, v in enumerate(obj[:5]):
+            if isinstance(v, (dict, list)):
+                encontrados += listas_de_registros(v, f"{ruta}[{i}]")
+    return encontrados
+
+
+def aplanar(fila, prefijo=""):
+    plano = {}
+    for k, v in fila.items():
+        clave = f"{prefijo}{k}"
+        if isinstance(v, dict):
+            plano.update(aplanar(v, clave + "."))
+        elif isinstance(v, list):
+            plano[clave] = json.dumps(v, ensure_ascii=False)[:200]
+        else:
+            plano[clave] = v
+    return plano
+
+
+def nombre_fuente(url, ruta):
+    camino = re.sub(r"^https?://[^/]+", "", url).split("?")[0].strip("/")
+    camino = camino.replace("/", " › ") or "inicio"
+    sub = ruta.replace("raiz", "").strip(".")
+    return f"{camino}{' › ' + sub if sub else ''}"
+
+
+JS_TABLAS = r"""
+const out = [];
+document.querySelectorAll('table').forEach((t, i) => {
+  if (!t.offsetParent && t.getClientRects().length === 0) return;   // tabla oculta
+  let heads = [...t.querySelectorAll('thead th, thead td')].map(x => x.innerText.trim());
+  let rows = [...t.querySelectorAll('tbody tr')];
+  if (!heads.length && rows.length) { heads = [...rows[0].children].map(x => x.innerText.trim()); rows = rows.slice(1); }
+  const data = rows.map(r => [...r.children].map(c => c.innerText.trim()))
+                   .filter(r => r.some(v => v));
+  if (data.length) out.push({i, heads, data});
+});
+return out;
+"""
+
+
+def tablas_js(driver):
+    """Lee las tablas visibles de la página como listas de diccionarios."""
+    salida = {}
+    try:
+        tablas = driver.execute_script(JS_TABLAS) or []
+    except WebDriverException:
+        return salida
+    for t in tablas:
+        heads = [h or f"col{j+1}" for j, h in enumerate(t["heads"])]
+        filas = []
+        for r in t["data"]:
+            fila = {}
+            for j, v in enumerate(r):
+                k = heads[j] if j < len(heads) else f"col{j+1}"
+                if k and v != "":
+                    fila[k] = v
+            if fila:
+                filas.append(fila)
+        if filas:
+            salida[f"Tabla {t['i'] + 1}"] = filas
+    return salida
+
+
+def pagina_actual(driver):
+    try:
+        txt = driver.find_element(By.TAG_NAME, "body").text
+    except WebDriverException:
+        return None
+    m = re.search(r"P[aá]gina actual:?\s*(\d+)\s*de\s*(\d+)", txt, re.I)
+    return (int(m.group(1)), int(m.group(2))) if m else None
+
+
+def ir_pagina_siguiente(driver):
+    """Pasa a la página siguiente de la tabla."""
+    js = r"""
+    if (typeof ChangeGridPage === 'function') { ChangeGridPage('NEXT'); return true; }
+    const el = [...document.querySelectorAll('body *')].find(e =>
+        e.children.length < 6 && /P[aá]gina actual/i.test(e.textContent) && e.textContent.length < 120);
+    if (!el) return false;
+    const cont = el.parentElement || el;
+    const cands = [...cont.querySelectorAll('[title=Next], [onclick], a, button, svg, i')]
+        .filter(x => !/P[aá]gina/i.test(x.textContent));
+    const next = cands.find(x => /next|siguiente/i.test((x.getAttribute('title')||'') + (x.getAttribute('onclick')||'')))
+              || cands[cands.length - 1];
+    if (!next) return false;
+    next.dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true, view: window}));
+    return true;"""
+    try:
+        return bool(driver.execute_script(js))
+    except WebDriverException:
+        return False
+
+
+def tablas_con_paginas(driver, max_paginas=40):
+    """Lee las tablas y, si hay paginado ('Página actual: 1 de 18'), recorre todas las páginas."""
+    total = tablas_js(driver)
+    pag = pagina_actual(driver)
+    if not pag or pag[1] <= 1:
+        return total
+    n_tot = min(pag[1], max_paginas)
+    log(f"  tabla con {pag[1]} páginas: leyendo {n_tot}...")
+    vistas = {pag[0]}
+    for _ in range(n_tot - 1):
+        antes = pagina_actual(driver)
+        if not ir_pagina_siguiente(driver):
+            log("  no encontré el botón de página siguiente")
+            break
+        for _ in range(20):           # espera a que cambie el número de página
+            time.sleep(0.75)
+            ahora = pagina_actual(driver)
+            if ahora and antes and ahora[0] != antes[0]:
+                break
+        ahora = pagina_actual(driver)
+        if not ahora or ahora[0] in vistas:
+            break
+        vistas.add(ahora[0])
+        for k, filas in tablas_js(driver).items():
+            total.setdefault(k, []).extend(filas)
+    return total
+
+
+def tablas_html(driver):
+    try:
+        import pandas as pd
+        tablas = pd.read_html(StringIO(driver.page_source), decimal=",", thousands=".")
+    except Exception:
+        return {}
+    salida = {}
+    for i, t in enumerate(tablas):
+        if t.empty:
+            continue
+        t.columns = [" ".join(map(str, c)) if isinstance(c, tuple) else str(c) for c in t.columns]
+        salida[f"Tabla en pantalla {i + 1}"] = json.loads(t.to_json(orient="records", force_ascii=False))
+    return salida
+
+
+def nombre_vista(url):
+    m = re.search(r"view=([^&]+)", url)
+    if m:
+        return m.group(1)
+    partes = [p for p in re.sub(r"^https?://[^/]+", "", url).split("?")[0].split("/") if p and len(p) > 2]
+    if "everilion" in url:
+        partes = [p for p in partes if p.lower() not in ("ilionmvc", "custom", "ypf", "index")]
+        return ("YPF_" + "_".join(partes[:2]) if partes else "YPF_inicio")[:40]
+    return (partes[0] if partes else "inicio")[:40]
+
+
+def capturar_vista(driver, url, sello, espera=None, max_paginas=40):
+    driver.get_log("performance")  # descarta lo anterior
+    log(f"Abriendo: {url}")
+    driver.get(url)
+    time.sleep(3)
+
+    asegurar_sesion(driver, url)
+
+    vista = nombre_vista(url)
+    espera = ESPERA_CARGA_SEG if espera is None else espera
+    log(f"[{vista}] esperando {espera}s a que cargue...")
+    time.sleep(espera)
+
+    fuentes = {}
+    crudas = respuestas_json(driver)
+    for u, cuerpo in crudas:
+        for ruta, filas in listas_de_registros(cuerpo):
+            fuentes[f"{vista} · {nombre_fuente(u, ruta)}"] = [aplanar(f) for f in filas]
+    tablas = tablas_con_paginas(driver, max_paginas) or tablas_html(driver)
+    for nombre, filas in tablas.items():
+        fuentes[f"{vista} · {nombre}"] = filas
+    try:  # copia del HTML para poder ajustar el tablero
+        (DIR_CAPTURA / f"html_{vista}.html").write_text(driver.page_source, encoding="utf-8")
+    except Exception:
+        pass
+
+    # Guardar crudo para análisis
+    with open(DIR_CAPTURA / f"red_{sello}_{vista}.json", "w", encoding="utf-8") as f:
+        json.dump([{"url": u, "json": j} for u, j in crudas], f, ensure_ascii=False, indent=1)
+    driver.save_screenshot(str(DIR_CAPTURA / f"pantalla_{sello}_{vista}.png"))
+    return fuentes
+
+
+def actualizar(driver):
+    sello = datetime.now().strftime("%Y%m%d_%H%M%S")
+    DIR_CAPTURA.mkdir(exist_ok=True)
+
+    fuentes, fallidas = {}, []
+    for url in URLS_DATOS:
+        try:
+            nuevas = capturar_vista(driver, url, sello)
+            fuentes.update(nuevas)
+            log(f"  -> {len(nuevas)} conjuntos de datos encontrados")
+        except Exception as e:
+            fallidas.append(url)
+            log(f"  -> FALLÓ, sigo con la siguiente: {str(e).splitlines()[0]}")
+    if fallidas:
+        log(f"Pantallas que fallaron ({len(fallidas)}): " + ", ".join(nombre_vista(u) for u in fallidas))
+
+    # Se conservan solo las capturas de las últimas 5 corridas
+    corridas = sorted({p.name.split("_")[1] + p.name.split("_")[2] for p in DIR_CAPTURA.glob("red_*.json")})
+    for viejo in corridas[:-5]:
+        for p in DIR_CAPTURA.glob(f"*_{viejo[:8]}_{viejo[8:]}_*"):
+            p.unlink()
+
+    if not fuentes:
+        log("ATENCIÓN: no se encontraron datos. Revisá captura/ (pantalla y red).")
+        return
+
+    paquete = {
+        "actualizado": datetime.now().isoformat(timespec="seconds"),
+        "intervalo_min": INTERVALO_MIN,
+        "fuentes": fuentes,
+    }
+    tmp = ARCHIVO_DATOS.with_suffix(".tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write("window.DATOS_YPF = ")
+        json.dump(paquete, f, ensure_ascii=False, default=str)
+        f.write(";\n")
+    tmp.replace(ARCHIVO_DATOS)
+    resumen = ", ".join(f"{k} ({len(v)})" for k, v in fuentes.items())
+    log(f"OK: {len(fuentes)} fuentes -> {resumen}")
+
+
+# ------------------------------------------------- modo Centro de Monitoreo
+# monitoreoruta.com muestra el estado EN VIVO de cada vehículo. El bot lo consulta
+# cada MUESTREO_SEG segundos, guarda un historial y con eso calcula km por día,
+# horas de motor encendido, horas en ralentí y excesos de velocidad.
+MUESTREO_SEG = int(os.getenv("MUESTREO_SEG", "60"))
+VEL_LIMITE = float(os.getenv("VEL_LIMITE", "80"))
+VEL_RALENTI = 3.0          # km/h: por debajo, con motor encendido, se considera ralentí
+DIAS_HISTORIA = 31
+DIR_HIST = BASE / "historial"
+API_VIVO = "/OnlineTracking/GetOnlineDevicesInfoByUserByGroup/?groupId=-1&noCache="
+CAMPOS_HIST = ["ts", "patente", "encendido", "velocidad", "odometro", "lat", "lon", "estado", "conductor", "horometro"]
+
+
+def ms_a_fecha(v):
+    m = re.search(r"/Date\((-?\d+)", str(v or ""))
+    return datetime.fromtimestamp(int(m.group(1)) / 1000) if m else None
+
+
+def consultar_vivo(driver):
+    """Pide a la API del portal (con la sesión del navegador) el estado actual de los vehículos."""
+    driver.set_script_timeout(40)
+    txt = driver.execute_async_script(
+        "const cb = arguments[arguments.length-1];"
+        "fetch(arguments[0] + Date.now(), {credentials:'include', headers:{'X-Requested-With':'XMLHttpRequest'}})"
+        ".then(r => r.text()).then(cb).catch(e => cb('ERR ' + e));",
+        API_VIVO,
+    )
+    if not txt or txt.startswith("ERR") or txt.lstrip().startswith("<"):
+        return None
+    j = json.loads(txt)
+    if not j.get("is_session_alive", True) or "devices" not in j:
+        return None
+    return j["devices"]
+
+
+def unificar_por_patente(devs):
+    """Si hay dos equipos GPS con la misma patente, se queda con el que reporta datos
+    (odómetro > 0, señal ONLINE y la posición más reciente)."""
+    mejor = {}
+    for d in devs:
+        pat = (d.get("automotor_plate") or d.get("alias") or "").strip().upper()
+        if not pat:
+            continue
+        ts = ms_a_fecha(d.get("gps_message_time"))
+        clave = (float(d.get("odometer") or 0) > 0, d.get("active") == "ONLINE", ts or datetime.min)
+        if pat not in mejor or clave > mejor[pat][0]:
+            mejor[pat] = (clave, d)
+    return [v[1] for v in mejor.values()]
+
+
+def guardar_muestra(devs, ahora):
+    import csv
+    DIR_HIST.mkdir(exist_ok=True)
+    f = DIR_HIST / f"{ahora:%Y-%m-%d}.csv"
+    nuevo = not f.exists()
+    with open(f, "a", newline="", encoding="utf-8") as fh:
+        w = csv.writer(fh)
+        if nuevo:
+            w.writerow(CAMPOS_HIST)
+        for d in devs:
+            w.writerow([
+                ahora.isoformat(timespec="seconds"),
+                d.get("automotor_plate") or d.get("alias"),
+                1 if d.get("ignition") else 0,
+                round(float(d.get("speed") or 0), 1),
+                d.get("odometer") or 0,
+                d.get("latitude"), d.get("longitude"),
+                d.get("active"),
+                (d.get("driver_name_with_key") or "").strip(),
+                d.get("currentHourMeter") or "",
+            ])
+
+
+def leer_historial():
+    import csv
+    filas = []
+    for f in sorted(DIR_HIST.glob("*.csv"))[-DIAS_HISTORIA:]:
+        with open(f, encoding="utf-8") as fh:
+            for r in csv.DictReader(fh):
+                try:
+                    r["_ts"] = datetime.fromisoformat(r["ts"])
+                    r["_v"] = float(r["velocidad"] or 0)
+                    r["_odo"] = float(r["odometro"] or 0)
+                    r["_on"] = r["encendido"] == "1" or float(r["velocidad"] or 0) >= 3  # si se mueve, el motor está encendido
+                    filas.append(r)
+                except ValueError:
+                    continue
+    return filas
+
+
+def resumen_diario(filas):
+    """Agrupa el historial por vehículo y día: km, horas de motor, ralentí, movimiento, excesos."""
+    por = {}
+    for r in filas:
+        por.setdefault((r["patente"], r["_ts"].date()), []).append(r)
+    salida = []
+    gap_max = max(MUESTREO_SEG * 3, 300)
+    for (pat, dia), lista in sorted(por.items(), key=lambda x: (x[0][1], x[0][0])):
+        lista.sort(key=lambda r: r["_ts"])
+        odos = [r["_odo"] for r in lista if r["_odo"] > 0]
+        km = max(odos) - min(odos) if len(odos) > 1 else 0
+        motor = ralenti = mov = 0.0
+        excesos, en_exceso, vmax = 0, False, 0.0
+        for a, b in zip(lista, lista[1:]):
+            dt = (b["_ts"] - a["_ts"]).total_seconds()
+            if 0 < dt <= gap_max:
+                if a["_on"]:
+                    motor += dt
+                    if a["_v"] < VEL_RALENTI:
+                        ralenti += dt
+                if a["_v"] >= VEL_RALENTI:
+                    mov += dt
+        for r in lista:
+            vmax = max(vmax, r["_v"])
+            if r["_v"] > VEL_LIMITE and not en_exceso:
+                excesos += 1
+            en_exceso = r["_v"] > VEL_LIMITE
+        conductores = [r["conductor"] for r in lista if r.get("conductor")]
+        salida.append({
+            "Fecha": f"{dia:%d/%m/%Y}",
+            "Patente": pat,
+            "Conductor": max(set(conductores), key=conductores.count) if conductores else "",
+            "KmRecorridos": round(km, 1),
+            "Ralenti_horas": round(ralenti / 3600, 2),
+            "MotorEncendido_h": round(motor / 3600, 2),
+            "EnMovimiento_h": round(mov / 3600, 2),
+            "VelMax_kmh": round(vmax),
+            "ExcesosVelocidad": excesos,
+        })
+    return salida
+
+
+def estado_vivo(devs, filas):
+    """Lista del estado actual, con desde cuándo está en ralentí cada vehículo."""
+    hoy = {}
+    for r in filas:
+        hoy.setdefault(r["patente"], []).append(r)
+    vivo = []
+    for d in devs:
+        pat = d.get("automotor_plate") or d.get("alias")
+        v = float(d.get("speed") or 0)
+        on = bool(d.get("ignition"))
+        activo = d.get("active") == "ONLINE"
+        estado = "Sin señal" if not activo else ("En movimiento" if v >= VEL_RALENTI else ("Ralentí" if on else "Detenido"))
+        ralenti_min = None
+        if estado == "Ralentí":
+            hist = sorted(hoy.get(pat, []), key=lambda r: r["_ts"])
+            desde = None
+            for r in reversed(hist):
+                if r["_on"] and r["_v"] < VEL_RALENTI:
+                    desde = r["_ts"]
+                else:
+                    break
+            if desde:
+                ralenti_min = round((datetime.now() - desde).total_seconds() / 60)
+        ult = ms_a_fecha(d.get("gps_message_time"))
+        vivo.append({
+            "patente": pat, "estado": estado, "velocidad": round(v), "encendido": on,
+            "odometro": d.get("odometer"), "horometro": d.get("currentHourMeter"),
+            "conductor": (d.get("driver_name_with_key") or "").strip(),
+            "ultima": ult.isoformat(timespec="seconds") if ult else None,
+            "lat": d.get("latitude"), "lon": d.get("longitude"),
+            "ralenti_min": ralenti_min,
+        })
+    return vivo
+
+
+def _fecha_carga(txt):
+    for fmt in ("%d/%m/%Y %H:%M:%S", "%d/%m/%Y %H:%M", "%d/%m/%Y"):
+        try:
+            return datetime.strptime(str(txt).strip(), fmt)
+        except ValueError:
+            continue
+    return None
+
+
+def tramos_consumo(consumos, filas_hist, vivo):
+    """Calcula, para cada carga, los km recorridos desde la carga anterior con odómetro válido
+    y los litros cargados en ese tramo.
+    - Si hay historial GPS cerca del momento de la carga (±20 min), usa ese odómetro (el real).
+    - Si no, usa el que cargó el chofer, descartando valores inventados (1234, 10000...) o
+      fuera de rango respecto del odómetro GPS actual del vehículo."""
+    from bisect import bisect_left
+    from statistics import median
+    gps = {}
+    for r in filas_hist:
+        if r["_odo"] > 1000:
+            gps.setdefault(r["patente"], []).append((r["_ts"], r["_odo"]))
+    for v in gps.values():
+        v.sort()
+    actual = {x["patente"]: float(x.get("odometro") or 0) for x in vivo if float(x.get("odometro") or 0) > 1000}
+
+    def odo_gps(pat, f):
+        lista = gps.get(pat)
+        if not lista:
+            return None
+        i = bisect_left(lista, (f, 0))
+        mejor = None
+        for j in (i - 1, i):
+            if 0 <= j < len(lista):
+                dt = abs((lista[j][0] - f).total_seconds())
+                if dt <= 1200 and (mejor is None or dt < mejor[0]):
+                    mejor = (dt, lista[j][1])
+        return mejor[1] if mejor else None
+
+    salida = []
+    por = {}
+    for r in consumos:
+        r = dict(r)
+        r["_f"] = _fecha_carga(r.get("Fecha"))
+        por.setdefault(r.get("Patente"), []).append(r)
+    for pat, lista in por.items():
+        lista.sort(key=lambda r: r["_f"] or datetime.min)
+        declarados = [r["Odometro"] for r in lista if (r.get("Odometro") or 0) > 1000]
+        ancla = actual.get(pat)
+        med = median(declarados) if declarados else None
+        ultimo_valido, litros_acum = None, 0.0
+        for r in lista:
+            og = odo_gps(pat, r["_f"]) if r["_f"] else None
+            od = r.get("Odometro") or 0
+            if og:
+                odo, fuente = og, "GPS"
+            elif ancla and ancla - 30000 <= od <= ancla + 500:
+                odo, fuente = od, "chofer"
+            elif not ancla and med and od > 1000 and abs(od - med) <= 15000:
+                odo, fuente = od, "chofer"
+            else:
+                odo, fuente = None, ""
+            if odo and ultimo_valido is not None and odo <= ultimo_valido:
+                odo, fuente = None, ""          # retrocede: lectura no confiable
+            r["OdometroUsado"] = odo
+            r["FuenteOdometro"] = fuente
+            if odo is None:
+                litros_acum += r.get("Litros") or 0
+                r["KmTramo"], r["LitrosTramo"] = None, None
+            else:
+                km_t = odo - ultimo_valido if ultimo_valido is not None else None
+                lt_t = litros_acum + (r.get("Litros") or 0)
+                if km_t and km_t < 5000 and lt_t > 0 and 1.0 <= km_t / lt_t <= 12.0:
+                    r["KmTramo"] = round(km_t, 1)
+                    r["LitrosTramo"] = round(lt_t, 2)
+                else:
+                    r["KmTramo"], r["LitrosTramo"] = None, None
+                ultimo_valido, litros_acum = odo, 0.0
+            r.pop("_f", None)
+            salida.append(r)
+    return salida
+
+
+def escribir_datos(vivo, recorridos, extras=None, filas_hist=None):
+    fuentes = dict(extras or {})
+    if "YPF en Ruta · Consumos" in fuentes:
+        fuentes["YPF en Ruta · Consumos"] = tramos_consumo(fuentes["YPF en Ruta · Consumos"], filas_hist or [], vivo)
+    # Planilla de salidas: chofer y reparto por móvil y día, con nombres unificados
+    salidas = _leer_json(ARCHIVO_SALIDAS, {})
+    flota = _leer_json(ARCHIVO_FLOTA, {})
+    consumos = fuentes.get("YPF en Ruta · Consumos", [])
+    canon = nombres_canonicos(flota.get("personal", []), [c.get("Conductor", "") for c in consumos])
+    for c in consumos:
+        c["ChoferUnificado"] = canon(c.get("Conductor"))
+    filas_sal = []
+    for dia, d in sorted(salidas.items()):
+        for m in d.get("moviles", []):
+            filas_sal.append({"Fecha": datetime.fromisoformat(dia).strftime("%d/%m/%Y"), "Patente": m["Patente"],
+                              "Chofer": canon(m["ChoferPlanilla"]), "Reparto": m.get("Reparto", "")})
+    if filas_sal:
+        fuentes["Planilla · Salidas diarias"] = filas_sal
+    if flota.get("vehiculos"):
+        fuentes["Planilla · Vehículos"] = flota["vehiculos"]
+    fuentes["Centro de Monitoreo · Recorridos diarios"] = recorridos
+    paquete = {
+        "actualizado": datetime.now().isoformat(timespec="seconds"),
+        "intervalo_min": max(MUESTREO_SEG / 60, 1),
+        "vel_limite": VEL_LIMITE,
+        "vivo": vivo,
+        "fuentes": fuentes,
+    }
+    tmp = ARCHIVO_DATOS.with_suffix(".tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write("window.DATOS_YPF = ")
+        json.dump(paquete, f, ensure_ascii=False, default=str)
+        f.write(";\n")
+    tmp.replace(ARCHIVO_DATOS)
+
+
+def entrar_monitoreo(driver, url):
+    log(f"Abriendo: {url}")
+    driver.get(url)
+    time.sleep(4)
+    asegurar_sesion(driver, url)
+    time.sleep(5)
+
+
+ARCHIVO_EXTRAS = DIR_CAPTURA / "fuentes_extra.json"
+DESCUBRIR_MENU = False   # solo se leen las pantallas de consulta listadas en config.env
+
+
+ESPERA_YPF_SEG = int(os.getenv("ESPERA_YPF_SEG", "6"))
+ARCHIVO_CONSUMOS = DIR_CAPTURA / "consumos_historial.json"
+ARCHIVO_TARJETAS = DIR_CAPTURA / "tarjetas.json"
+HORAS_TARJETAS = 12          # las tarjetas cambian poco: se releen 2 veces por día
+
+
+def _leer_json(f, defecto):
+    try:
+        return json.loads(f.read_text(encoding="utf-8"))
+    except Exception:
+        return defecto
+
+
+def _num(v):
+    """'46,280' -> 46.28 · '119633,8000' -> 119633.8 · '819.819,11 $' -> 819819.11"""
+    t = re.sub(r"[^\d,.\-]", "", str(v or ""))
+    if not t:
+        return None
+    if "," in t and "." in t:
+        t = t.replace(".", "").replace(",", ".") if t.rfind(",") > t.rfind(".") else t.replace(",", "")
+    elif "," in t:
+        t = t.replace(",", ".")
+    try:
+        return float(t)
+    except ValueError:
+        return None
+
+
+def _col(fila, *claves):
+    """Busca un valor por nombre de columna (sin acentos, mayúsculas indistintas)."""
+    import unicodedata
+    norm = lambda x: unicodedata.normalize("NFD", str(x)).encode("ascii", "ignore").decode().upper().strip()
+    idx = {norm(k): v for k, v in fila.items()}
+    for c in claves:
+        if norm(c) in idx:
+            return idx[norm(c)]
+    return None
+
+
+def normalizar_consumo(r):
+    return {
+        "Fecha": _col(r, "FECHA"),
+        "Patente": (_col(r, "IDENTIFICACION", "MATRICULAS") or "").strip().upper(),
+        "Conductor": (_col(r, "CONDUCTOR", "NOMBRE") or "").strip(),
+        "DNI": _col(r, "NRO IDENTIFICACION CONDUCTOR", "NROIDENCON"),
+        "Litros": _num(_col(r, "L/U", "UNIDAD")),
+        "Importe": _num(_col(r, "IMPORTE")),
+        "Odometro": _num(_col(r, "ODOMETRO", "TIPOMATRICULAS")),
+        "Estacion": (_col(r, "ESTABLECIMIENTO") or "").strip(),
+        "Localidad": (_col(r, "LOCALIDAD") or "").strip(),
+        "Producto": (_col(r, "PRODUCTO") or "").strip(),
+        "Tarjeta": _col(r, "TARJETA"),
+        "Origen": _col(r, "ORIGEN DE TRANSACCION"),
+    }
+
+
+def normalizar_tarjeta(r):
+    return {
+        "Tarjeta": _col(r, "NRO. DE TARJETA", "NumeroTarjeta"),
+        "Tipo": _col(r, "TIPO TARJETA"),
+        "Patente": (_col(r, "IDENTIFICACION", "Identificacion") or "").strip().upper(),
+        "PerfilProducto": _col(r, "PERFIL PRODUCTO"),
+        "SaldoDisponible": _num(_col(r, "DISPONIBLE", "Disponible")),
+        "EstadoTarjeta": _col(r, "ESTADO"),
+    }
+
+
+# ----------------------------------------------- Reportes históricos (Centro de Monitoreo)
+URL_REPORTES = "https://monitoreoruta.com/Analytics/Index/es"
+ARCHIVO_DISTANCIA = DIR_CAPTURA / "reportes_distancia.json"
+ARCHIVO_MANEJO = DIR_CAPTURA / "reportes_manejo.json"
+DIAS_HISTORICO = int(os.getenv("DIAS_HISTORICO", "90"))
+MAX_DIAS_MANEJO_POR_VUELTA = 30      # el perfil de conducción se pide día por día
+
+JS_REPORTE = r"""
+const [endpoint, d1, d2, cb] = arguments;
+const call = (u, d) => new Promise((ok, ko) => __lbs.apiHistory.get(u, d, ok, e => ko('HTTP ' + (e && e.status))));
+(async () => {
+  try {
+    const s = await call(endpoint, {filterType: 7, date1: d1, date2: d2});
+    let st = {};
+    for (let i = 0; i < 80; i++) {
+      await new Promise(r => setTimeout(r, 2500));
+      st = await call('devices/report-job-status', {jobId: s.jobId});
+      if (st.Status === 'completed' || st.Status === 'failed') break;
+    }
+    if (st.Status !== 'completed') return cb({error: 'estado ' + st.Status});
+    let filas = [];
+    try {
+      let k = 0, mas = true;
+      while (mas && k < 100) {
+        const r = await fetch('/Analytics/GetHistoryJobResult?jobId=' + encodeURIComponent(s.jobId) + '&chunkIndex=' + k).then(x => x.json());
+        if (!r || !r.result) break;
+        filas = filas.concat(r.result.data || []); mas = r.result.hasMore; k++;
+      }
+    } catch (e) {}
+    if (!filas.length && st.Total > 0) {
+      const r = await call('devices/report-job-result', {jobId: s.jobId});
+      filas = r.data || [];
+    }
+    cb({filas});
+  } catch (e) { cb({error: String(e)}); }
+})();
+"""
+
+
+def _arr(d, fin=False):
+    return [d.year, d.month, d.day, 23 if fin else 0, 59 if fin else 0, 0]
+
+
+def pedir_reporte(driver, endpoint, desde, hasta):
+    driver.set_script_timeout(300)
+    r = driver.execute_async_script(JS_REPORTE, endpoint, _arr(desde), _arr(hasta, True))
+    if not r or r.get("error"):
+        raise RuntimeError(f"reporte {endpoint}: {r.get('error') if r else 'sin respuesta'}")
+    return r["filas"]
+
+
+def actualizar_reportes(driver):
+    """Baja del Centro de Monitoreo los reportes de Distancia recorrida (km, motor, ralentí por día)
+    y Perfil de conducción por vehículo (aceleraciones, frenadas, excesos por día)."""
+    from datetime import date, timedelta
+    hoy = date.today()
+    dist = _leer_json(ARCHIVO_DISTANCIA, {})
+    man = _leer_json(ARCHIVO_MANEJO, {})
+    driver.get(URL_REPORTES)
+    asegurar_sesion(driver, URL_REPORTES)
+    for _ in range(30):
+        time.sleep(1)
+        if driver.execute_script("return !!(window.__lbs && __lbs.apiHistory && __lbs.getContext && __lbs.getContext().apiHistoryTokenResponse)"):
+            break
+    t0 = time.time()
+    # 1) Distancia: si no hay historial, 90 días; si hay, desde ayer
+    dias_guardados = {k.split("|")[0] for k in dist}
+    desde = hoy - timedelta(days=DIAS_HISTORICO - 1) if not dias_guardados else hoy - timedelta(days=1)
+    # completar huecos (por ejemplo si la PC estuvo apagada varios días)
+    if dias_guardados:
+        ultimo = max(dias_guardados)
+        desde = min(desde, date.fromisoformat(ultimo))
+    # el reporte se pide por tramos de 31 días
+    ini = desde
+    while ini <= hoy:
+        fin = min(ini + timedelta(days=30), hoy)
+        for f in pedir_reporte(driver, "devices/distance-start", ini, fin):
+            dia = (f.get("date") or "")[:10]
+            pat = (f.get("plate") or f.get("unit_alias") or "").strip().upper()
+            if dia and pat:
+                dist[f"{dia}|{pat}"] = {
+                    "Fecha": f.get("date_str"), "Patente": pat,
+                    "KmRecorridos": round(float(f.get("distance") or 0), 2),
+                    "MotorEncendido_h": round(float(f.get("elapsed_time_in_hours") or 0), 2),
+                    "Ralenti_horas": round(float(f.get("idle_time") or 0), 2),
+                    "Conduccion_h": round(float(f.get("daily_route_time") or 0), 2),
+                    "Viajes": int(float(f.get("number_trips") or 0)),
+                    "OdoInicio": f.get("start_odometer"), "OdoFin": f.get("end_odometer"),
+                    "PuntajeGPS": f.get("driving_score"),
+                }
+        ini = fin + timedelta(days=1)
+    ARCHIVO_DISTANCIA.write_text(json.dumps(dist, ensure_ascii=False), encoding="utf-8")
+    # 2) Perfil de conducción: día por día (hoy y ayer siempre; el resto solo si falta)
+    con_manejo = {k.split("|")[0] for k in man}
+    faltan = [hoy - timedelta(days=i) for i in range(DIAS_HISTORICO)]
+    faltan = [d for d in faltan if d >= hoy - timedelta(days=1) or d.isoformat() not in con_manejo]
+    for d in faltan[:MAX_DIAS_MANEJO_POR_VUELTA]:
+        for f in pedir_reporte(driver, "devices/drivingscore-start", d, d):
+            pat = (f.get("plate") or f.get("device_plate") or "").strip().upper()
+            if not pat:
+                continue
+            man[f"{d.isoformat()}|{pat}"] = {
+                "Fecha": f"{d:%d/%m/%Y}", "Patente": pat,
+                "Puntaje": f.get("score"), "KmManejo": f.get("distance"),
+                "AceleracionesBruscas": f.get("harsh_acceleration"), "FrenadasBruscas": f.get("sudden_braking"),
+                "ExcesosVelocidad": (f.get("over_speed") or 0) + (f.get("overspeeds_by_segment") or 0),
+                "GirosBruscos": (f.get("harsh_turn") or 0) + (f.get("harsh_braking_over_turn") or 0),
+                "Eventos100km": f.get("events_100_km"), "TiempoExceso": f.get("segment_over_speed_time"),
+            }
+        if not any(k.startswith(d.isoformat() + "|") for k in man):
+            man[f"{d.isoformat()}|-"] = {"Fecha": f"{d:%d/%m/%Y}", "Patente": "-"}   # día sin datos: no se vuelve a pedir
+    ARCHIVO_MANEJO.write_text(json.dumps(man, ensure_ascii=False), encoding="utf-8")
+    log(f"Reportes: {len(dist)} días-vehículo de distancia · {len(man)} de manejo ({time.time() - t0:.0f}s)")
+    return dist, man
+
+
+# ------------------------------------------------- Planilla de Salidas Diarias (Google Sheets)
+PLANILLA_CSV = os.getenv(
+    "PLANILLA_SALIDAS_CSV",
+    "https://docs.google.com/spreadsheets/d/1pnB9WKFMaL5ipP-FpSegs1c9GyvD4z9LPr-iwH6FRDU/export?format=csv&gid=346911239")
+ARCHIVO_SALIDAS = DIR_CAPTURA / "salidas_diarias.json"
+ARCHIVO_FLOTA = DIR_CAPTURA / "flota_planilla.json"
+HORA_PLANILLA = 9          # desde las 9:00 se toma la salida del día
+HORA_CIERRE_PLANILLA = 12  # hasta las 12:00 se vuelve a leer por si la corrigen
+
+
+def _sin_acentos(t):
+    import unicodedata
+    return unicodedata.normalize("NFD", str(t or "")).encode("ascii", "ignore").decode().lower().strip()
+
+
+def leer_planilla():
+    """Descarga la hoja del día y devuelve (fecha, salidas, vehiculos, personal)."""
+    import csv
+    import urllib.request
+    req = urllib.request.Request(PLANILLA_CSV, headers={"User-Agent": "Mozilla/5.0"})
+    texto = urllib.request.urlopen(req, timeout=30).read().decode("utf-8", "ignore")
+    filas = list(csv.reader(texto.splitlines()))
+    fecha, salidas, vehiculos, personal = None, [], [], []
+    # fecha de la planilla
+    for r in filas:
+        for i, c in enumerate(r):
+            if _sin_acentos(c) == "fecha" and i + 1 < len(r) and r[i + 1].strip():
+                try:
+                    fecha = datetime.strptime(r[i + 1].strip(), "%d/%m/%Y").date()
+                except ValueError:
+                    pass
+        if fecha:
+            break
+    # cabeceras
+    ic = id_ = ir = None
+    ini = None
+    for n, r in enumerate(filas):
+        cols = [_sin_acentos(c) for c in r]
+        if "chofer" in cols and "dominio" in cols:
+            ic, id_ = cols.index("chofer"), cols.index("dominio")
+            ir = next((i for i, c in enumerate(cols) if "reparto" in c), None)
+            ini = n + 1
+            break
+    if ini is not None:
+        for r in filas[ini:]:
+            g = lambda i: r[i].strip() if i is not None and i < len(r) else ""
+            chofer, pat, rep = g(ic), g(id_).upper().replace(" ", ""), g(ir)
+            if chofer and pat:
+                salidas.append({"Patente": pat, "ChoferPlanilla": chofer, "Reparto": rep})
+    # maestro de vehículos y personal (tabla de la derecha)
+    cab = next((n for n, r in enumerate(filas) if any(_sin_acentos(c) == "patente" for c in r)), None)
+    if cab is not None:
+        cols = [_sin_acentos(c) for c in filas[cab]]
+        idx = lambda nombre: next((i for i, c in enumerate(cols) if c.startswith(nombre)), None)
+        ip, im, imo, ifl, iv, ipe = idx("patente"), idx("marca"), idx("modelo"), idx("n° flota") or idx("n flota"), idx("version"), idx("personal")
+        for r in filas[cab + 1:]:
+            g = lambda i: r[i].strip() if i is not None and i < len(r) else ""
+            if g(ip):
+                vehiculos.append({"Patente": g(ip).upper().replace(" ", ""), "Marca": g(im), "Modelo": g(imo),
+                                  "NroFlota": g(ifl), "Version": g(iv)})
+            if g(ipe):
+                personal.append(g(ipe))
+    return fecha, salidas, vehiculos, personal
+
+
+def nombres_canonicos(personal, otros):
+    """Arma un nombre único por chofer ('Apellido Nombre'), uniendo por apellido + inicial:
+    'CACERES J.' (planilla) = 'CACERES, JAVIER IVAN' (YPF) = 'Cáceres Javier' (personal)."""
+    def clave(nombre):
+        t = _sin_acentos(nombre).replace(".", " ")
+        if "," in t:
+            ap, no = t.split(",", 1)
+            ap, no = ap.split(), no.split()
+        else:
+            ws = t.split()
+            ap, no = ws[:1], ws[1:]
+        if not ap:
+            return None
+        return (ap[0], no[0][0] if no and no[0] else "")
+    def lindo(nombre):
+        if "," in nombre:
+            ap, no = nombre.split(",", 1)
+            nombre = f"{ap.split()[0]} {no.split()[0] if no.split() else ''}"
+        return " ".join(w.capitalize() for w in nombre.replace(".", ". ").split()).strip()
+    from difflib import SequenceMatcher
+    reg = {}
+    def buscar(k):
+        """Clave exacta o, si no, mismo inicial y apellido parecido (errores de tipeo: NUEZ/NUÑEZ)."""
+        if k in reg:
+            return k
+        if not k or not k[1]:
+            return None
+        cand = [(SequenceMatcher(None, k[0], ap).ratio(), (ap, ini)) for (ap, ini) in reg if ini == k[1]]
+        cand = [c for c in cand if c[0] >= 0.8]
+        return max(cand)[1] if cand else None
+    for n in personal:                                   # prioridad 1: lista de personal
+        k = clave(n)
+        if k and k not in reg:
+            reg[k] = " ".join(w.capitalize() for w in n.split())
+    for n in otros:                                      # prioridad 2: nombre completo de YPF
+        k = clave(n)
+        if k and "," in n and not buscar(k):
+            reg[k] = lindo(n)
+    def canon(n):
+        if not n or not str(n).strip():
+            return ""
+        k = clave(n)
+        kk = buscar(k)
+        if kk:
+            return reg[kk]
+        if k and not k[1]:                              # solo un nombre ('OSCAR'): buscar por nombre o apellido único
+            c = [v for (ap, ini), v in reg.items() if ap == k[0] or _sin_acentos(v).split()[-1:] == [k[0]]]
+            if len(c) == 1:
+                return c[0]
+        return lindo(str(n))
+    return canon
+
+
+def actualizar_planilla():
+    """Guarda la salida del día (chofer y reparto por móvil). Desde las 9:00; hasta las 12:00 se
+    vuelve a leer por si la corrigen. Solo se guarda si la fecha de la planilla es la de hoy."""
+    from datetime import date
+    hoy, ahora = date.today(), datetime.now()
+    salidas = _leer_json(ARCHIVO_SALIDAS, {})
+    ya = hoy.isoformat() in salidas
+    if ya and ahora.hour >= HORA_CIERRE_PLANILLA:
+        return salidas, _leer_json(ARCHIVO_FLOTA, {})
+    if ahora.hour < HORA_PLANILLA:
+        return salidas, _leer_json(ARCHIVO_FLOTA, {})
+    fecha, sal, veh, per = leer_planilla()
+    flota = {"vehiculos": veh, "personal": per, "leido": ahora.isoformat(timespec="seconds")}
+    ARCHIVO_FLOTA.write_text(json.dumps(flota, ensure_ascii=False), encoding="utf-8")
+    if fecha != hoy:
+        log(f"  Planilla de salidas: tiene fecha {fecha:%d/%m/%Y} y no la de hoy, se reintenta más tarde" if fecha
+            else "  Planilla de salidas: no encontré la fecha, se reintenta más tarde")
+        return salidas, flota
+    salidas[hoy.isoformat()] = {"leido": ahora.isoformat(timespec="seconds"), "moviles": sal}
+    ARCHIVO_SALIDAS.write_text(json.dumps(salidas, ensure_ascii=False), encoding="utf-8")
+    log(f"  Planilla de salidas {hoy:%d/%m}: {len(sal)} móviles con chofer y reparto")
+    return salidas, flota
+
+
+def capturar_extras(driver, url_vivo):
+    """Lee de YPF en Ruta solo lo necesario:
+       - Consumos: la primera vez todas las páginas; después solo las 2 primeras (cargas nuevas)
+         y se suman al historial guardado sin duplicar.
+       - Tarjetas (patente de cada tarjeta): cada 12 horas."""
+    urls = [u for u in URLS_DATOS if "monitoreoruta" not in u]
+    sello = datetime.now().strftime("%Y%m%d_%H%M%S")
+    reportes = None
+    try:
+        reportes = actualizar_reportes(driver)
+    except Exception as e:
+        log(f"  Reportes del Centro de Monitoreo: FALLÓ ({str(e).splitlines()[0][:150]})")
+    try:
+        actualizar_planilla()
+    except Exception as e:
+        log(f"  Planilla de salidas: FALLÓ ({str(e).splitlines()[0][:150]})")
+    consumos = _leer_json(ARCHIVO_CONSUMOS, [])
+    tarjetas = _leer_json(ARCHIVO_TARJETAS, {"fecha": "", "filas": []})
+    extras = {}
+    t0 = time.time()
+    for url in urls:
+        u = url.lower()
+        try:
+            if "authservices/signin" in u:
+                # solo inicia sesión si hace falta
+                driver.get(url); time.sleep(3)
+                asegurar_sesion(driver, url)
+                continue
+            if "/tarjeta" in u:
+                edad = (datetime.now() - datetime.fromisoformat(tarjetas["fecha"])).total_seconds() / 3600 \
+                    if tarjetas.get("fecha") else 999
+                if edad < HORAS_TARJETAS and tarjetas["filas"]:
+                    continue
+                nuevas = capturar_vista(driver, url, sello, espera=ESPERA_YPF_SEG, max_paginas=10)
+                filas = [normalizar_tarjeta(r) for r in (max(nuevas.values(), key=len) if nuevas else [])]
+                filas = [r for r in filas if r["Tarjeta"]]
+                if filas:
+                    tarjetas = {"fecha": datetime.now().isoformat(timespec="seconds"), "filas": filas}
+                    ARCHIVO_TARJETAS.write_text(json.dumps(tarjetas, ensure_ascii=False), encoding="utf-8")
+                log(f"  Tarjetas: {len(filas)}")
+            elif "/suministro" in u:
+                paginas = 2 if consumos else 40
+                nuevas = capturar_vista(driver, url, sello, espera=ESPERA_YPF_SEG, max_paginas=paginas)
+                filas = [normalizar_consumo(r) for r in (max(nuevas.values(), key=len) if nuevas else [])]
+                filas = [r for r in filas if r["Fecha"] and r["Litros"]]
+                clave = lambda r: f"{r['Fecha']}|{r['Tarjeta']}|{r['Litros']}"
+                vistos = {clave(r) for r in consumos}
+                agregadas = 0
+                for r in filas:
+                    k = clave(r)
+                    if k not in vistos:
+                        consumos.append(r); vistos.add(k); agregadas += 1
+                if agregadas:
+                    ARCHIVO_CONSUMOS.write_text(json.dumps(consumos, ensure_ascii=False), encoding="utf-8")
+                log(f"  Consumos: {agregadas} cargas nuevas · {len(consumos)} en total")
+            else:
+                nuevas = capturar_vista(driver, url, sello, espera=ESPERA_YPF_SEG, max_paginas=5)
+                extras.update(nuevas)
+        except Exception as e:
+            log(f"  {nombre_vista(url)}: FALLÓ ({str(e).splitlines()[0][:120]})")
+    dist, man = reportes or (_leer_json(ARCHIVO_DISTANCIA, {}), _leer_json(ARCHIVO_MANEJO, {}))
+    if dist:
+        extras["Reportes · Distancia diaria"] = list(dist.values())
+    if man:
+        extras["Reportes · Manejo diario"] = [v for v in man.values() if v.get("Patente") != "-"]
+    if consumos:
+        extras["YPF en Ruta · Consumos"] = consumos
+    if tarjetas.get("filas"):
+        extras["YPF en Ruta · Tarjetas"] = tarjetas["filas"]
+    log(f"YPF en Ruta leído en {time.time() - t0:.0f}s")
+    entrar_monitoreo(driver, url_vivo)  # vuelve al Centro de Monitoreo
+    return extras
+
+
+def secciones_ypf_en_ruta(driver):
+    """Links del menú de YPF en Ruta (/ilionMVC/custom/YPF/...), sin salir/logout."""
+    malos = ("logout", "logoff", "salir", "/account/", "cerrar", ".css", ".js", ".png", ".pdf", "javascript:", "#",
+             "/edit", "/create", "/delete", "descargar", "carga", "asignar", "activar", "nuevo", "baja")
+    urls = []
+    for a in driver.find_elements(By.CSS_SELECTOR, "a[href]"):
+        try:
+            h = a.get_attribute("href") or ""
+        except WebDriverException:
+            continue
+        hl = h.lower()
+        if "/ilionmvc/custom/ypf/" in hl and not any(m in hl for m in malos):
+            h = h.split("#")[0]
+            if h not in urls:
+                urls.append(h)
+    if urls:
+        log(f"  YPF en Ruta: {len(urls)} secciones encontradas en el menú")
+    return urls[:30]
+
+
+def cargar_extras_guardados():
+    extras = {}
+    c = _leer_json(ARCHIVO_CONSUMOS, [])
+    t = _leer_json(ARCHIVO_TARJETAS, {}).get("filas", [])
+    d = _leer_json(ARCHIVO_DISTANCIA, {})
+    m = _leer_json(ARCHIVO_MANEJO, {})
+    if d:
+        extras["Reportes · Distancia diaria"] = list(d.values())
+    if m:
+        extras["Reportes · Manejo diario"] = [v for v in m.values() if v.get("Patente") != "-"]
+    if c:
+        extras["YPF en Ruta · Consumos"] = c
+    if t:
+        extras["YPF en Ruta · Tarjetas"] = t
+    return extras
+
+
+def main_monitoreo():
+    url = URLS_DATOS[0]
+    cerrar_chrome_del_bot()
+    log(f"Modo Centro de Monitoreo: consulta cada {MUESTREO_SEG}s (límite velocidad {VEL_LIMITE:.0f} km/h)")
+    driver = crear_driver()
+    ultimo_log = 0
+    try:
+        for intento in range(3):
+            try:
+                entrar_monitoreo(driver, url)
+                break
+            except Exception as e:
+                log(f"ERROR al iniciar sesión (intento {intento + 1}/3): {str(e).splitlines()[0]}")
+                if intento == 2:
+                    log("No se pudo iniciar sesión. Revisá usuario y clave en config.env "
+                        "y probá entrar a mano a monitoreoruta.com.")
+                    return
+                time.sleep(60)
+        extras = cargar_extras_guardados()
+        try:
+            extras = capturar_extras(driver, url) or extras
+        except Exception as e:
+            log(f"ERROR leyendo pantallas adicionales: {str(e).splitlines()[0]}")
+        ultimo_extra = time.time()
+        fallos = 0
+        while True:
+            try:
+                if time.time() - ultimo_extra > INTERVALO_MIN * 60:
+                    ultimo_extra = time.time()
+                    try:
+                        extras = capturar_extras(driver, url) or extras
+                    except Exception as e:
+                        log(f"ERROR leyendo pantallas adicionales: {str(e).splitlines()[0]}")
+                devs = consultar_vivo(driver)
+                if devs is None:
+                    raise RuntimeError("la sesión venció o el portal no respondió")
+                devs = unificar_por_patente(devs)
+                ahora = datetime.now()
+                guardar_muestra(devs, ahora)
+                filas = leer_historial()
+                hoy = [r for r in filas if r["_ts"].date() == ahora.date()]
+                escribir_datos(estado_vivo(devs, hoy), resumen_diario(filas), extras, filas)
+                fallos = 0
+                if time.time() - ultimo_log > 600 or UNA_VEZ:  # resumen en pantalla cada 10 min
+                    mov = sum(1 for d in devs if float(d.get("speed") or 0) >= VEL_RALENTI)
+                    ral = sum(1 for d in devs if d.get("ignition") and float(d.get("speed") or 0) < VEL_RALENTI)
+                    log(f"OK: {len(devs)} vehículos · {mov} en movimiento · {ral} en ralentí")
+                    ultimo_log = time.time()
+            except Exception as e:
+                fallos += 1
+                log(f"ERROR: {str(e).splitlines()[0]} — reintentando")
+                try:
+                    if fallos >= 3:
+                        driver.quit()
+                        driver = crear_driver()
+                    entrar_monitoreo(driver, url)
+                except Exception as e2:
+                    log(f"ERROR al volver a entrar: {str(e2).splitlines()[0]}")
+                    time.sleep(60)
+            if UNA_VEZ:
+                break
+            time.sleep(MUESTREO_SEG)
+    finally:
+        driver.quit()
+
+
+# ---------------------------------------------------------------------- main
+def main():
+    DIR_CAPTURA.mkdir(exist_ok=True)
+    log(f"Bot YPF Ruta iniciado (cada {INTERVALO_MIN} min)")
+    driver = crear_driver()
+    log("Direcciones configuradas:")
+    log(f"  login: {URL_LOGIN}")
+    for u in URLS_DATOS:
+        log(f"  datos: {u}")
+    try:
+        try:
+            log(f"Abriendo: {URL_LOGIN}")
+            driver.get(URL_LOGIN)
+            time.sleep(3)
+        except WebDriverException as e:
+            log(f"ERROR al abrir la página de login: {str(e).splitlines()[0]}")
+            log("  -> Revisá URL_LOGIN en config.env y la conexión a internet.")
+        while True:
+            try:
+                actualizar(driver)
+            except Exception as e:
+                msg = str(e).split("\n")[0].replace("Message: ", "")
+                log(f"ERROR: {msg}")
+                if "ERR_NAME_NOT_RESOLVED" in msg or "ERR_INTERNET_DISCONNECTED" in msg:
+                    log("  -> No se pudo encontrar el sitio. Revisá que la dirección en config.env esté bien "
+                        "escrita (ver arriba cuál falló) y que esta PC tenga internet.")
+                try:  # reinicia el navegador ante fallas
+                    driver.quit()
+                except Exception:
+                    pass
+                driver = crear_driver()
+            if UNA_VEZ:
+                break
+            time.sleep(INTERVALO_MIN * 60)
+    finally:
+        driver.quit()
+
+
+if __name__ == "__main__":
+    if URLS_DATOS and "monitoreoruta" in URLS_DATOS[0]:
+        main_monitoreo()
+    else:
+        main()

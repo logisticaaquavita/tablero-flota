@@ -1,0 +1,27 @@
+TABLERO DE FLOTA - YPF RUTA (Aqua Vita / Logística)
+===================================================
+
+Requisitos: Python 3 y Google Chrome instalados en la PC.
+
+PRIMERA VEZ
+1. Descomprimí la carpeta (por ejemplo en el Escritorio).
+2. Doble clic en iniciar_bot.bat -> se crea config.env y se abre el Bloc de notas.
+3. Poné tu usuario y clave de YPF Ruta, guardá y cerrá.
+4. Para probar: abrí una consola en la carpeta y ejecutá
+       python ypf_ruta_bot.py --una-vez --ver
+   Vas a ver el Chrome del bot entrando al portal.
+
+USO DIARIO
+- Doble clic en iniciar_bot.bat: abre el tablero y deja el bot actualizando
+  cada INTERVALO_MIN minutos (por defecto 15). El tablero se refresca solo.
+- Dejá la ventana negra abierta (podés minimizarla).
+
+ARCHIVOS
+- datos.js       -> datos que lee el tablero (lo genera el bot)
+- bot.log        -> registro de cada actualización y errores
+- captura/       -> pantallas y respuestas crudas del portal (para ajustes)
+- perfil_chrome/ -> sesión del navegador del bot
+
+SI ALGO FALLA
+- Mirá bot.log y la última imagen en captura/.
+- Si el portal pide captcha o doble factor, avisá: se ajusta el login.
