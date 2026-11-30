@@ -112,7 +112,23 @@ def diagnostico_config():
         print("config.env: no existe (falta el secreto CONFIG_ENV)")
         return
     claves = sorted(set(re.findall(r"^\s*([A-Z_][A-Z0-9_]*)\s*=", texto, re.M)))
-    print(f"config.env: {len(texto.splitlines())} líneas · datos encontrados: {', '.join(claves) or 'ninguno'}")
+    print(f"config.env: {len(texto.splitlines())} líneas · datos encontrados: {', '.join(claves) or 'ninguno'}", flush=True)
+    # Forma de cada línea, sin mostrar valores (el registro de Actions es público)
+    formas = []
+    for linea in texto.splitlines():
+        l = linea.strip()
+        if not l:
+            formas.append("vacía")
+        elif l.startswith("#"):
+            formas.append("comentario")
+        elif re.match(r"https?://", l):
+            formas.append("url")
+        elif "=" in l:
+            k = l.split("=", 1)[0].strip()
+            formas.append(f"{k}=…" if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_ ]*", k) else "otro=…")
+        else:
+            formas.append("texto")
+    print("config.env, línea por línea: " + " | ".join(formas), flush=True)
 
 
 def requerido(nombre):
