@@ -12,7 +12,8 @@ y publica el tablero de gestión de flota.
 ## Secretos (Settings → Secrets and variables → Actions)
 | Nombre | Qué es |
 |---|---|
-| `CONFIG_ENV` | El contenido completo de `config.env` (usuario y clave de YPF, URLs) **más** la línea `WEB_CLAVE=...` |
+| `CONFIG_ENV` | Usuario y clave de YPF (`YPF_USUARIO=...`, `YPF_CLAVE=...`). Si no trae `URLS_DATOS`, se usan Centro de Monitoreo + Suministro + Tarjeta. |
+| `WEB_CLAVE` | Clave para abrir el tablero (mínimo 10 caracteres). |
 | `CLAVE_ESTADO` | Clave interna para guardar el historial encriptado. No cambiarla: se pierde el historial. |
 
 ## Hacer un cambio
