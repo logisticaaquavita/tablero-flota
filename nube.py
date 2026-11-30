@@ -93,8 +93,30 @@ def desempaquetar(datos: bytes, carpeta: Path):
 
 
 # ------------------------------------------------------------- corrida
+def _del_config(nombre):
+    """Lee NOMBRE=valor de config.env aunque el archivo tenga líneas que dotenv no entiende."""
+    import re
+    try:
+        texto = (BASE / "config.env").read_text(encoding="utf-8", errors="ignore")
+    except FileNotFoundError:
+        return ""
+    m = re.search(rf"^\s*(?:export\s+)?{nombre}\s*[=:]\s*(.+?)\s*$", texto, re.M | re.I)
+    return m.group(1).strip().strip('"').strip("'") if m else ""
+
+
+def diagnostico_config():
+    import re
+    try:
+        texto = (BASE / "config.env").read_text(encoding="utf-8", errors="ignore")
+    except FileNotFoundError:
+        print("config.env: no existe (falta el secreto CONFIG_ENV)")
+        return
+    claves = sorted(set(re.findall(r"^\s*([A-Z_][A-Z0-9_]*)\s*=", texto, re.M)))
+    print(f"config.env: {len(texto.splitlines())} líneas · datos encontrados: {', '.join(claves) or 'ninguno'}")
+
+
 def requerido(nombre):
-    v = os.getenv(nombre, "").strip()
+    v = os.getenv(nombre, "").strip() or _del_config(nombre)
     if not v:
         sys.exit(f"Falta el secreto {nombre} (GitHub → Settings → Secrets and variables → Actions)")
     return v
@@ -102,6 +124,7 @@ def requerido(nombre):
 
 def corrida():
     load_dotenv(BASE / "config.env")
+    diagnostico_config()
     clave_estado = requerido("CLAVE_ESTADO")
     clave_web = requerido("WEB_CLAVE")
     if len(clave_web) < 10:
