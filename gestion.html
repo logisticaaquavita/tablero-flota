@@ -159,7 +159,7 @@ function prepararDatos(D) {
   const cons = F['YPF en Ruta · Consumos'] || [];
   CARGAS = cons.map(c => ({fecha: fechaISO(c.Fecha), hora: String(c.Fecha || '').slice(11, 16), patente: String(c.Patente || '').trim().toUpperCase(),
       chofer: String(c.ChoferUnificado || c.Conductor || '').trim() || '(sin chofer)', litros: n(c.Litros), importe: n(c.Importe),
-      kmT: c.KmTramo ? n(c.KmTramo) : 0, litT: c.LitrosTramo ? n(c.LitrosTramo) : 0, gps: c.FuenteOdometro === 'GPS'}))
+      kmT: c.KmTramo ? n(c.KmTramo) : 0, litT: c.LitrosTramo ? n(c.LitrosTramo) : 0, gps: c.FuenteOdometro === 'GPS', odo: n(c.OdometroUsado)}))
     .filter(c => c.fecha && c.patente);
   // chofer y reparto de cada móvil por día: Planilla de Salidas Diarias (desde que se empezó a leer)
   const SAL = {};
@@ -182,38 +182,54 @@ function prepararDatos(D) {
   INFO = {precio: lit ? imp / lit : 0, recDesde: REG.map(r => r.fecha).sort()[0], carDesde: CARGAS.map(c => c.fecha).sort()[0],
           actualizado: D.actualizado ? new Date(D.actualizado) : null, salDesde};
 }
-/* Litros consumidos por día y vehículo (estimados), para poder imputar consumo a choferes y repartos:
-   - Cada carga cierra un tramo desde la carga anterior del mismo móvil: km/L del tramo = km ÷ litros.
-   - Los días de ese tramo consumen km del día ÷ km/L del tramo (así se ve si un chofer gasta más que otro con el mismo camión).
-   - Días sin tramo cerrado: km ÷ rendimiento promedio de ese vehículo (o de la flota). */
-let PRIMER_GPS = {}, KML_VEH = {}, KML_FLOTA = NaN;
+/* Tramos entre cargas, medidos con el GPS (no con el odómetro que anota el chofer, que casi nunca es confiable):
+   - Para cada vehículo con GPS se juntan las cargas por día. Entre una carga y la siguiente, los km son
+     los km diarios del Centro de Monitoreo (los días de carga cuentan a medias: parte antes y parte después).
+   - Litros del tramo = lo que se cargó al final del tramo (repone lo que se gastó).
+   - km/L del vehículo = suma de km ÷ suma de litros de todos sus tramos (con muchas cargas el error se compensa).
+   - Cada tramo se imputa al chofer que manejó ≥80% de sus km según la Planilla de Salidas Diarias. */
+let PRIMER_GPS = {}, KML_VEH = {}, KML_FLOTA = NaN, TRAMOS = [];
 function estimarLitrosPorDia(precioProm) {
-  const kmlOk = v => isFinite(v) && v >= 1.5 && v <= 10;
-  PRIMER_GPS = {};
-  REG.forEach(r => { if (r.km > 0 && (!PRIMER_GPS[r.patente] || r.fecha < PRIMER_GPS[r.patente])) PRIMER_GPS[r.patente] = r.fecha; });
-  const porPat = {};
-  CARGAS.forEach(c => (porPat[c.patente] ||= []).push(c));
-  const kmlDia = {};                       // "fecha|patente" -> [km/L de tramos que lo cubren]
-  KML_VEH = {};
-  let kmF = 0, litF = 0;
-  Object.entries(porPat).forEach(([pat, cs]) => {
-    cs.sort((a, b) => (a.fecha + a.hora).localeCompare(b.fecha + b.hora));
-    let kmV = 0, litV = 0;
-    cs.forEach((c, i) => {
-      if (!(c.kmT > 0 && c.litT > 0) || !kmlOk(c.kmT / c.litT)) return;
-      const kml = c.kmT / c.litT; kmV += c.kmT; litV += c.litT;
-      const desde = i ? cs[i - 1].fecha : '';
-      REG.forEach(r => { if (r.patente === pat && r.fecha > desde && r.fecha <= c.fecha) (kmlDia[r.fecha + '|' + pat] ||= []).push(kml); });
-    });
-    if (litV) { KML_VEH[pat] = kmV / litV; kmF += kmV; litF += litV; }
+  PRIMER_GPS = {}; TRAMOS = [];
+  const kmDia = {};
+  REG.forEach(r => { kmDia[r.fecha + '|' + r.patente] = r;
+    if (r.km > 0 && (!PRIMER_GPS[r.patente] || r.fecha < PRIMER_GPS[r.patente])) PRIMER_GPS[r.patente] = r.fecha; });
+  const sumaDias = (pat, a, b) => {            // días de a a b (inclusive), con a y b a medias
+    const out = []; const d = new Date(a + 'T00:00'), fin = new Date(b + 'T00:00');
+    for (; d <= fin; d.setDate(d.getDate() + 1)) { const f = iso(d), r = kmDia[f + '|' + pat];
+      if (r && r.km > 0) out.push({r, w: f === a || f === b ? 0.5 : 1}); }
+    return out; };
+  const cargasDia = {};
+  CARGAS.forEach(c => { if (!PRIMER_GPS[c.patente] || c.fecha < PRIMER_GPS[c.patente]) return;
+    const o = (cargasDia[c.patente] ||= {})[c.fecha] ||= {fecha: c.fecha, litros: 0, importe: 0};
+    o.litros += c.litros; o.importe += c.importe; });
+  const kmVeh = {}, litVeh = {};
+  Object.entries(cargasDia).forEach(([pat, porDia]) => {
+    const ds = Object.values(porDia).sort((a, b) => a.fecha.localeCompare(b.fecha));
+    for (let i = 1; i < ds.length; i++) {
+      const a = ds[i - 1], b = ds[i];
+      const span = (new Date(b.fecha) - new Date(a.fecha)) / 864e5;
+      if (span > 12) continue;                      // hueco largo: seguro falta una carga (otra tarjeta)
+      const dias = sumaDias(pat, a.fecha, b.fecha);
+      const km = sum(dias, x => x.r.km * x.w);
+      if (km < 20 || !(km / b.litros >= 0.8 && km / b.litros <= 20)) continue;   // tramo absurdo
+      const por = {};
+      dias.forEach(x => { const k = x.r.chofer || '(sin planilla)'; por[k] = (por[k] || 0) + x.r.km * x.w; });
+      const [ch, kmCh] = Object.entries(por).sort((p, q) => q[1] - p[1])[0];
+      const t = {patente: pat, desde: a.fecha, hasta: b.fecha, km, litros: b.litros, importe: b.importe, kml: km / b.litros, dias,
+        chofer: ch !== '(sin planilla)' && kmCh / km >= 0.8 ? ch : null};
+      TRAMOS.push(t);
+      kmVeh[pat] = (kmVeh[pat] || 0) + km; litVeh[pat] = (litVeh[pat] || 0) + b.litros;
+    }
   });
-  KML_FLOTA = litF ? kmF / litF : NaN;
+  KML_VEH = {};
+  Object.keys(kmVeh).forEach(p => { const v = kmVeh[p] / litVeh[p]; if (v >= 1.5 && v <= 10) KML_VEH[p] = v; });
+  const kF = sum(Object.keys(KML_VEH), p => kmVeh[p]), lF = sum(Object.keys(KML_VEH), p => litVeh[p]);
+  KML_FLOTA = lF ? kF / lF : NaN;
+  // Litros consumidos por día (para repartos): km del día ÷ km/L del vehículo
   REG.forEach(r => {
-    const t = kmlDia[r.fecha + '|' + r.patente];
-    const kml = t ? t.reduce((a, b) => a + b, 0) / t.length : (KML_VEH[r.patente] || KML_FLOTA);
-    r.kmlEst = kml; r.tramo = !!t;
-    r.litEst = r.km > 0 && kmlOk(kml) ? r.km / kml : 0;
-    r.impEst = r.litEst * precioProm;
+    const kml = KML_VEH[r.patente] || KML_FLOTA;
+    r.kmlEst = kml; r.litEst = r.km > 0 && isFinite(kml) ? r.km / kml : 0; r.impEst = r.litEst * precioProm;
   });
 }
 /* ============================== utilidades ============================== */
@@ -222,7 +238,7 @@ const fmt = (n, d = 0) => (n == null || isNaN(n) || !isFinite(n)) ? '–' : n.to
 const sum = (a, f) => a.reduce((s, x) => s + (f ? f(x) : x), 0);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const P = () => ({obj: +$('pObj').value || 4.5, lh: +$('pRal').value || 0, precio: +$('pPrecio').value || INFO.precio || 0});
-let orden = {tVeh: {k: 'pkm', asc: false}, tCho: {k: 'score', asc: false}};
+let orden = {tVeh: {k: 'pkm', asc: false}, tCho: null};   // ranking: completos, parciales y en evaluación (clic en un título para reordenar)
 
 /* ============================== filtros ============================== */
 function llenarFiltros() {
@@ -391,14 +407,28 @@ function render() {
     o.ralCosto = o.hr * p.lh * p.precio; o.uso = diasHab ? o.nd / diasHab * 100 : NaN; });
   /* ---- choferes ---- */
   const C = agrupar(regs, 'chofer').filter(o => o.k && o.k !== 'null'), Cant = Object.fromEntries(agrupar(ant, 'chofer').map(o => [o.k, o]));
-  // litros cargados en surtidor por cada chofer (registro de YPF en Ruta), en el período
-  const cargo = {};
-  CARGAS.filter(c => c.fecha >= desde && c.fecha <= hasta && (!$('fVeh').value || c.patente === $('fVeh').value))
-    .forEach(c => { const k = c.cargador; (cargo[k] ||= {l: 0, n: 0}); cargo[k].l += c.litros; cargo[k].n++; });
-  C.forEach(o => { o.score = puntajeChofer(o); const pa = Cant[o.k] ? puntajeChofer(Cant[o.k]) : NaN; o.tend = o.score - pa;
-    o.vsCam = isFinite(o.efic) ? (o.efic - 1) * 100 : NaN; o.ahorro$ = o.ahorroL * p.precio;
-    o.litCarg = cargo[o.k]?.l || 0; o.nCarg = cargo[o.k]?.n || 0; });
-
+  // Rendimiento MEDIDO por chofer: tramos completos entre cargas (odómetro GPS) en los que manejó ≥80% de los km
+  const MIN_DIAS = 3, MIN_KM = 150, MIN_TRAMOS = 2, MIN_LITROS = 150;
+  const vSel = $('fVeh').value;
+  const tr = {};
+  TRAMOS.filter(t => t.chofer && t.hasta >= desde && t.hasta <= hasta && (!vSel || t.patente === vSel)).forEach(t => {
+    const o = tr[t.chofer] ||= {n: 0, km: 0, l: 0, ref: 0};
+    const refV = KML_VEH[t.patente] || KML_FLOTA;
+    o.n++; o.km += t.km; o.l += t.litros; o.ref += t.km / refV; });
+  C.forEach(o => {
+    const t = tr[o.k];
+    o.nTr = t ? t.n : 0; o.kmTr = t ? t.km : 0; o.litTr = t ? t.l : 0;
+    o.medido = !!t && t.n >= MIN_TRAMOS && t.l >= MIN_LITROS;
+    o.kml = t && t.l ? t.km / t.l : NaN;
+    o.efic = o.medido ? t.ref / t.l : NaN;                 // >1 = gastó menos que el promedio de esos camiones
+    o.vsCam = isFinite(o.efic) ? (o.efic - 1) * 100 : NaN;
+    o.ahorroL = o.medido ? t.ref - t.l : NaN; o.ahorro$ = o.ahorroL * p.precio;
+    o.evalua = o.nd < MIN_DIAS || o.km < MIN_KM;            // muestra chica: no entra al ranking
+    o.score = o.evalua ? NaN : puntajeChofer(o);
+    o.estado = o.evalua ? 'eval' : o.medido ? 'ok' : 'parcial';
+    const pa = Cant[o.k] && !(Cant[o.k].nd < MIN_DIAS || Cant[o.k].km < MIN_KM) ? puntajeChofer(Cant[o.k]) : NaN;
+    o.tend = o.score - pa;
+    o.pkmCh = o.km ? o.importe / o.km : NaN; });
   /* ---- alertas ---- */
   const al = [];
   const peorCons = V.filter(o => isFinite(o.vs)).sort((a, b) => a.vs - b.vs)[0];
@@ -471,35 +501,40 @@ function render() {
   ], R, o => o.k === $('fRep').value, o => { $('fRep').value = $('fRep').value === o.k ? '' : o.k; render(); });
   else $('tRep').innerHTML = '<div class="vacio">Sin días con planilla de salidas en este período. Se completa a partir de la primera planilla leída.</div>';
   $('subCho').textContent = `Puntaje 0–100 que premia al más ahorrador y mejor conductor: ${PESOS.map(([, t, w]) => t + ' ' + w + '%').join(' · ')}. `
-    + `"vs su camión": cuánto mejor (+) o peor (−) rindió que el promedio de los camiones que manejó · "Ahorro": litros y $ que ahorró (+) o gastó de más (−) contra ese promedio · `
+    + `Km/L medido: solo tramos completos entre dos cargas (odómetro GPS) donde el chofer manejó al menos el 80% de los km · "vs su camión" y "Ahorro": contra el rendimiento promedio de esos mismos camiones · `
+    + `entra al ranking con ${MIN_DIAS} días y ${MIN_KM} km; el rendimiento pesa con ${MIN_TRAMOS} tramos y ${MIN_LITROS} litros medidos · `
     + `el chofer de cada día sale de la Planilla de Salidas Diarias${INFO.salDesde ? ' (desde ' + fdS(INFO.salDesde) + ')' : ' (todavía no se leyó ninguna)'} · clic en un chofer para filtrar`;
 
   /* ---- choferes ---- */
   const col = s => s >= 80 ? 'var(--ok)' : s >= 65 ? 'var(--warn)' : 'var(--bad)';
   const sig = (v, d = 0, suf = '') => !isFinite(v) ? '–' : `<span style="color:${v > 0.05 ? 'var(--ok)' : v < -0.05 ? 'var(--bad)' : 'var(--muted)'}">${v > 0 ? '+' : ''}${fmt(v, d)}${suf}</span>`;
   const det = o => o.partes ? PESOS.map(([k, t, w]) => `${t} (${w}%): ${isFinite(o.partes[k]) ? fmt(o.partes[k]) : 'sin dato'}`).join('\n') : '';
-  C.sort((a, b) => (isFinite(b.score) ? b.score : -1) - (isFinite(a.score) ? a.score : -1)).forEach((o, i) => o.pos = i + 1);
+  const rangoEst = {ok: 0, parcial: 1, eval: 2};
+  C.sort((a, b) => rangoEst[a.estado] - rangoEst[b.estado] || (isFinite(b.score) ? b.score : -1) - (isFinite(a.score) ? a.score : -1) || b.km - a.km);
+  let pos = 0; C.forEach(o => o.pos = o.estado === 'eval' ? NaN : ++pos);
   tabla('tCho', [
-    {k:'pos', t:'#', f:(v, o) => isFinite(o.score) ? (['🥇','🥈','🥉'][v - 1] || v) : '–'}, {k:'k', t:'Chofer', l:1, f:v => `<b>${esc(v)}</b>`},
-    {k:'score', t:'Puntaje', f:(v, o) => !isFinite(v) ? '<span style="color:var(--muted)">faltan datos</span>' : `<span class="score" title="${esc(det(o))}"><b style="color:${col(v)}">${fmt(v)}</b><span class="bar"><i style="width:${v}%;background:${col(v)}"></i></span><span style="font-size:11px;color:${o.tend > 0 ? 'var(--ok)' : o.tend < 0 ? 'var(--bad)' : 'var(--muted)'}">${isFinite(o.tend) && Math.abs(o.tend) >= 0.5 ? (o.tend > 0 ? '+' : '') + fmt(o.tend) : ''}</span></span>`},
-    {k:'kml', t:'Km/L', f:v => isFinite(v) ? `<b>${fmt(v, 2)}</b>` : '–'},
+    {k:'pos', t:'#', f:(v, o) => isFinite(v) ? (['🥇','🥈','🥉'][v - 1] || v) : ''},
+    {k:'k', t:'Chofer', l:1, f:(v, o) => `<b>${esc(v)}</b>${o.estado === 'parcial' ? '<div style="font-size:11px;color:var(--warn)">sin rendimiento medido todavía</div>' : o.estado === 'eval' ? `<div style="font-size:11px;color:var(--muted)">en evaluación: ${o.nd} de ${MIN_DIAS} días · ${fmt(o.km)} de ${MIN_KM} km</div>` : ''}`},
+    {k:'score', t:'Puntaje', f:(v, o) => !isFinite(v) ? '–' : `<span class="score" title="${esc(det(o))}"><b style="color:${col(v)}">${fmt(v)}</b><span class="bar"><i style="width:${v}%;background:${col(v)}"></i></span><span style="font-size:11px;color:${o.tend > 0 ? 'var(--ok)' : o.tend < 0 ? 'var(--bad)' : 'var(--muted)'}">${isFinite(o.tend) && Math.abs(o.tend) >= 0.5 ? (o.tend > 0 ? '+' : '') + fmt(o.tend) : ''}</span></span>`},
+    {k:'kml', t:'Km/L medido', f:(v, o) => o.nTr ? `<b style="${o.medido ? '' : 'color:var(--muted)'}">${fmt(v, 2)}</b> <span style="color:var(--muted);font-size:11px">(${o.nTr} tramo${o.nTr > 1 ? 's' : ''})</span>` : '–'},
     {k:'vsCam', t:'vs su camión', f:v => sig(v, 1, '%')},
-    {k:'ahorroL', t:'Ahorro L', f:(v, o) => o.litE ? sig(v, 0, ' L') : '–'},
+    {k:'ahorroL', t:'Ahorro L', f:v => sig(v, 0, ' L')},
     {k:'ahorro$', t:'Ahorro $', f:v => !isFinite(v) || Math.abs(v) < 500 ? '–' : `<span style="color:${v > 0 ? 'var(--ok)' : 'var(--bad)'}">${v > 0 ? '+' : '−'}${plata(Math.abs(v))}</span>`},
-    {k:'litE', t:'Litros consumidos', f:v => v ? fmt(v) : '–'},
-    {k:'litCarg', t:'Litros cargados', f:(v, o) => v ? `${fmt(v)} <span style="color:var(--muted);font-size:11px">(${o.nCarg})</span>` : '–'},
-    {k:'pkm', t:'$ por km', f:v => isFinite(v) ? '$ ' + fmt(v) : '–'},
+    {k:'litTr', t:'Litros medidos', f:v => v ? fmt(v) : '–'},
+    {k:'litros', t:'Litros cargados', f:(v, o) => v ? `${fmt(v)} <span style="color:var(--muted);font-size:11px">(${o.ncargas})</span>` : '–'},
     {k:'ralPct', t:'Ralentí', f:v => isFinite(v) ? `<span class="chip ${v > 30 ? 'bad' : v > 18 ? 'warn' : 'ok'}">${fmt(v)}%</span>` : '–'},
-    {k:'ex', t:'Excesos vel.', f:(v, o) => o.km ? `<span title="${fmt(o.ex100, 1)} cada 100 km">${fmt(v)}</span>` : '–'},
-    {k:'fr', t:'Frenadas', f:(v, o) => o.km ? `<span title="${fmt(o.fr100, 1)} cada 100 km">${fmt(v)}</span>` : '–'},
-    {k:'ac', t:'Aceleraciones', f:(v, o) => o.km ? `<span title="${fmt(o.ac100, 1)} cada 100 km">${fmt(v)}</span>` : '–'},
-    {k:'km', t:'Km', f:v => fmt(v)}, {k:'nd', t:'Días', f:v => fmt(v)},
+    {k:'ex100', t:'Excesos c/100 km', f:(v, o) => o.km ? `<span title="${fmt(o.ex)} excesos en ${fmt(o.km)} km">${fmt(v, 1)}</span>` : '–'},
+    {k:'scoreGps', t:'Centro Monit.', f:v => isFinite(v) ? fmt(v) : '–'},
+    {k:'km', t:'Km', f:(v, o) => o.km ? fmt(v) : '<span style="color:var(--muted)" title="El móvil no está en el Centro de Monitoreo">sin GPS</span>'},
+    {k:'nd', t:'Días', f:v => fmt(v)},
     {k:'principal', t:'Vehículos', l:1, f:v => `<span style="color:var(--muted)">${esc(v.slice(0, 3).join(', '))}</span>`},
   ], C, o => o.k === $('fCho').value, o => { $('fCho').value = $('fCho').value === o.k ? '' : o.k; render(); });
-  const top = C.filter(o => isFinite(o.score))[0];
-  $('premio').innerHTML = top ? `🏆 <b>${esc(top.k)}</b> es el chofer más ahorrador y mejor conductor del período · puntaje ${fmt(top.score)}`
-    + (isFinite(top.vsCam) ? ` · rindió ${top.vsCam >= 0 ? fmt(top.vsCam, 1) + '% más' : fmt(-top.vsCam, 1) + '% menos'} que el promedio de su camión` : '')
-    + (top.ahorroL > 0.5 ? ` · ahorró ${fmt(top.ahorroL)} L (${plata(top.ahorro$)})` : '') : '';
+  const top = C.filter(o => o.estado === 'ok' && isFinite(o.score))[0];
+  $('premio').innerHTML = !top
+    ? `⏳ Todavía no hay choferes con datos suficientes para premiar (mínimo ${MIN_DIAS} días, ${MIN_KM} km y ${MIN_TRAMOS} tramos medidos entre cargas con ${MIN_LITROS} litros). El ranking se completa a medida que se acumulan días de planilla y cargas.`
+    : `🏆 <b>${esc(top.k)}</b> es el chofer más ahorrador y mejor conductor del período · puntaje ${fmt(top.score)}`
+      + (isFinite(top.vsCam) ? ` · rindió ${top.vsCam >= 0 ? fmt(top.vsCam, 1) + '% más' : fmt(-top.vsCam, 1) + '% menos'} que el promedio de su camión` : '')
+      + (top.ahorroL > 0.5 ? ` · ahorró ${fmt(top.ahorroL)} L (${plata(top.ahorro$)})` : '');
 
   tendencia(regs, desde, hasta, p.obj);
 }
