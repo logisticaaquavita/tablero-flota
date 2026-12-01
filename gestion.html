@@ -305,11 +305,10 @@ function agrupar(regs, clave) {
 /* Puntaje del chofer (0–100): premia al más ahorrador y mejor conductor.
    Cada parte va de 0 a 100 y se pondera; si falta un dato, se reparte su peso entre las demás. */
 const PESOS = [
-  ['ef', 'Rendimiento km/L vs su camión', 45],
-  ['ral', 'Ralentí', 15],
-  ['exc', 'Excesos de velocidad', 15],
-  ['man', 'Frenadas y aceleraciones bruscas', 15],
-  ['of', 'Puntaje del Centro de Monitoreo', 10],
+  ['ef', 'Rendimiento km/L vs su camión', 30],
+  ['ral', 'Ralentí', 10],
+  ['exc', 'Excesos de velocidad', 25],
+  ['of', 'Puntaje del Centro de Monitoreo', 35],   // ya incluye frenadas, aceleraciones y giros bruscos
 ];
 const lim = v => Math.max(0, Math.min(100, v));
 function partesChofer(o) {
