@@ -9,6 +9,7 @@ on:
 
 permissions:
   contents: write
+  actions: write   # para programar la próxima corrida
 
 concurrency:
   group: actualizar-tablero
@@ -17,10 +18,13 @@ concurrency:
 jobs:
   actualizar:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     env:
       TZ: America/Argentina/Buenos_Aires
     steps:
+      - name: Hora de inicio
+        run: echo "INICIO=$(date +%s)" >> "$GITHUB_ENV"
+
       - uses: actions/checkout@v4
 
       - name: Traer lo publicado (estado y página)
@@ -57,3 +61,21 @@ jobs:
           git add -A
           git commit -q -m "Actualización $(date '+%d/%m/%Y %H:%M')"
           git push -q --force "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" gh-pages
+
+      # GitHub a veces no dispara el horario programado (o lo atrasa mucho): cada corrida deja
+      # programada la siguiente para 10 minutos después de haber empezado. El "cron" queda de respaldo.
+      - name: Programar la próxima actualización
+        if: always() && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          espera=$(( 600 - ($(date +%s) - INICIO) ))
+          if [ "$espera" -gt 0 ]; then sleep "$espera"; fi
+          otras=$(gh api "repos/${{ github.repository }}/actions/workflows/actualizar.yml/runs?per_page=20" \
+            --jq '[.workflow_runs[] | select(.id != ${{ github.run_id }} and (.status=="queued" or .status=="in_progress" or .status=="pending" or .status=="waiting"))] | length')
+          if [ "$otras" -eq 0 ]; then
+            gh api -X POST "repos/${{ github.repository }}/actions/workflows/actualizar.yml/dispatches" -f ref=main
+            echo "Próxima actualización programada"
+          else
+            echo "Ya hay otra corrida en cola: no se programa otra"
+          fi
