@@ -1152,26 +1152,33 @@ def nombres_canonicos(personal, otros):
 
 
 def actualizar_planilla():
-    """Guarda la salida del día (chofer y reparto por móvil). Desde las 9:00; hasta las 12:00 se
-    vuelve a leer por si la corrigen. Solo se guarda si la fecha de la planilla es la de hoy."""
-    from datetime import date
+    """Guarda la salida de cada día (chofer y reparto por móvil) con la fecha que dice la planilla.
+    La planilla se completa el día anterior (ej.: el jueves a la tarde ya tiene la del viernes), así que se lee
+    en cada corrida y se guarda bajo SU fecha, si es de los últimos 3 días o de mañana. Se sigue actualizando
+    hasta las 12:00 de ese día por si la corrigen; después queda fija."""
+    from datetime import date, timedelta
     hoy, ahora = date.today(), datetime.now()
     salidas = _leer_json(ARCHIVO_SALIDAS, {})
-    ya = hoy.isoformat() in salidas
-    if ya and ahora.hour >= HORA_CIERRE_PLANILLA:
-        return salidas, _leer_json(ARCHIVO_FLOTA, {})
-    if ahora.hour < HORA_PLANILLA:
-        return salidas, _leer_json(ARCHIVO_FLOTA, {})
     fecha, sal, veh, per = leer_planilla()
     flota = {"vehiculos": veh, "personal": per, "leido": ahora.isoformat(timespec="seconds")}
     ARCHIVO_FLOTA.write_text(json.dumps(flota, ensure_ascii=False), encoding="utf-8")
-    if fecha != hoy:
-        log(f"  Planilla de salidas: tiene fecha {fecha:%d/%m/%Y} y no la de hoy, se reintenta más tarde" if fecha
-            else "  Planilla de salidas: no encontré la fecha, se reintenta más tarde")
+    if not fecha:
+        log("  Planilla de salidas: no encontré la fecha, se reintenta más tarde")
         return salidas, flota
-    salidas[hoy.isoformat()] = {"leido": ahora.isoformat(timespec="seconds"), "moviles": sal}
+    if not (hoy - timedelta(days=3) <= fecha <= hoy + timedelta(days=1)):
+        log(f"  Planilla de salidas: tiene fecha {fecha:%d/%m/%Y}, fuera de rango; no se guarda")
+        return salidas, flota
+    clave = fecha.isoformat()
+    cerrada = fecha < hoy or (fecha == hoy and ahora.hour >= HORA_CIERRE_PLANILLA)
+    if clave in salidas and cerrada:
+        return salidas, flota
+    if not sal:
+        return salidas, flota
+    nuevo = clave not in salidas or salidas[clave].get("moviles") != sal
+    salidas[clave] = {"leido": ahora.isoformat(timespec="seconds"), "moviles": sal}
     ARCHIVO_SALIDAS.write_text(json.dumps(salidas, ensure_ascii=False), encoding="utf-8")
-    log(f"  Planilla de salidas {hoy:%d/%m}: {len(sal)} móviles con chofer y reparto")
+    if nuevo:
+        log(f"  Planilla de salidas {fecha:%d/%m}: {len(sal)} móviles con chofer y reparto")
     return salidas, flota
 
 

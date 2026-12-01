@@ -168,7 +168,19 @@ function prepararDatos(D) {
   (F['Planilla · Vehículos'] || []).forEach(x => { VEHINFO[String(x.Patente).toUpperCase()] = x; });
   const choferDe = (pat, f) => SAL[f + '|' + pat]?.Chofer || null;
   const repartoDe = (pat, f) => SAL[f + '|' + pat]?.Reparto || null;
-  CARGAS.forEach(c => { c.cargador = c.chofer; c.chofer = choferDe(c.patente, c.fecha); c.reparto = repartoDe(c.patente, c.fecha); });
+  // Días sin planilla: chofer ESTIMADO = el que cargó combustible en ese móvil (última carga de hasta 7 días antes, o la siguiente de hasta 3 días después)
+  const cargasPat = {};
+  CARGAS.forEach(c => (cargasPat[c.patente] ||= []).push(c));
+  Object.values(cargasPat).forEach(l => l.sort((a, b) => (a.fecha + a.hora).localeCompare(b.fecha + b.hora)));
+  const difDias = (a, b) => Math.round((new Date(a) - new Date(b)) / 864e5);
+  const choferEstimado = (pat, f) => {
+    const l = cargasPat[pat] || []; let antes = null, despues = null;
+    for (const c of l) { if (c.fecha <= f) antes = c; else { despues = c; break; } }
+    if (antes && difDias(f, antes.fecha) <= 7) return antes.cargador;
+    if (despues && difDias(despues.fecha, f) <= 3) return despues.cargador;
+    return null; };
+  CARGAS.forEach(c => { c.cargador = c.chofer; });
+  CARGAS.forEach(c => { const pl = choferDe(c.patente, c.fecha); c.choferEst = !pl; c.chofer = pl || (c.cargador !== '(sin chofer)' ? c.cargador : null); c.reparto = repartoDe(c.patente, c.fecha); });
   const salDesde = Object.keys(SAL).map(k => k.split('|')[0]).sort()[0];
   REG = rec.map(r => { const f = fechaISO(r.Fecha), pat = String(r.Patente || '').trim().toUpperCase(), m = man[f + '|' + pat] || {};
       const hmotor = n(r.MotorEncendido_h), hr = n(r.Ralenti_horas);
@@ -176,7 +188,8 @@ function prepararDatos(D) {
         excesos: m.ExcesosVelocidad != null ? n(m.ExcesosVelocidad) : n(r.ExcesosVelocidad), frenadas: n(m.FrenadasBruscas), acel: n(m.AceleracionesBruscas),
         giros: n(m.GirosBruscos), score: m.Puntaje != null ? n(m.Puntaje) : (r.PuntajeGPS != null ? n(r.PuntajeGPS) : NaN), vmax: n(r.VelMax_kmh), viajes: n(r.Viajes)}; })
     .filter(r => r.fecha && r.patente)
-    .map(r => ({...r, chofer: choferDe(r.patente, r.fecha), reparto: repartoDe(r.patente, r.fecha)}));
+    .map(r => { const pl = choferDe(r.patente, r.fecha), est = pl ? null : choferEstimado(r.patente, r.fecha);
+      return {...r, chofer: pl || (est && est !== '(sin chofer)' ? est : null), choferEst: !pl, reparto: repartoDe(r.patente, r.fecha)}; });
   const lit = CARGAS.reduce((a, c) => a + c.litros, 0), imp = CARGAS.reduce((a, c) => a + c.importe, 0);
   estimarLitrosPorDia(lit ? imp / lit : 0);
   INFO = {precio: lit ? imp / lit : 0, recDesde: REG.map(r => r.fecha).sort()[0], carDesde: CARGAS.map(c => c.fecha).sort()[0],
@@ -287,14 +300,14 @@ function periodoAnterior(desde, hasta) {
 /* ============================== cálculos ============================== */
 function agrupar(regs, clave) {
   const m = {};
-  const nuevo = k => m[k] ||= {k, km:0, hmov:0, hr:0, hmotor:0, dias:new Set(), ex:0, fr:0, ac:0, gi:0, sk:0, skm:0, vmax:0, litros:0, importe:0, kmT:0, litT:0, kmTgps:0, ncargas:0, conGps:false, kmCargasDias:0, otros:{}, kmE:0, litE:0, impE:0, litGps:0, litRef:0};
+  const nuevo = k => m[k] ||= {k, km:0, hmov:0, hr:0, hmotor:0, dias:new Set(), ex:0, fr:0, ac:0, gi:0, sk:0, skm:0, vmax:0, litros:0, importe:0, kmT:0, litT:0, kmTgps:0, ncargas:0, conGps:false, kmCargasDias:0, otros:{}, kmE:0, litE:0, impE:0, litGps:0, litRef:0, dEst:new Set()};
   regs.forEach(r => { const o = nuevo(r[clave]);
     o.conGps = true; o.km += r.km; o.hmov += r.hmov; o.hr += r.hr; o.hmotor += r.hmotor; o.ex += r.excesos; o.vmax = Math.max(o.vmax, r.vmax);
     o.fr += r.frenadas || 0; o.ac += r.acel || 0; o.gi += r.giros || 0;
     if (r.litEst > 0) { o.kmE += r.km; o.litE += r.litEst; o.impE += r.impEst;
       o.litRef += r.km / (KML_VEH[r.patente] || r.kmlEst); }   // lo que habría gastado al rendimiento promedio de ese camión
     if (isFinite(r.score) && r.km > 0) { o.sk += r.score * r.km; o.skm += r.km; }
-    if (r.km > 5 || r.hmotor > 0.2) o.dias.add(r.fecha);
+    if (r.km > 5 || r.hmotor > 0.2) { o.dias.add(r.fecha); if (r.choferEst) o.dEst.add(r.fecha); }
     const otro = clave === 'patente' ? r.chofer : r.patente; if (otro) o.otros[otro] = (o.otros[otro] || 0) + r.km; });
   (regs.cargas || []).forEach(c => { const o = nuevo(c[clave]);
     o.litros += c.litros; o.importe += c.importe; o.kmT += c.kmT; o.litT += c.litT; o.ncargas++; if (c.gps) o.kmTgps += c.kmT;
@@ -503,7 +516,7 @@ function render() {
   $('subCho').textContent = `Puntaje 0–100 que premia al más ahorrador y mejor conductor: ${PESOS.map(([, t, w]) => t + ' ' + w + '%').join(' · ')}. `
     + `Km/L medido: solo tramos completos entre dos cargas (odómetro GPS) donde el chofer manejó al menos el 80% de los km · "vs su camión" y "Ahorro": contra el rendimiento promedio de esos mismos camiones · `
     + `entra al ranking con ${MIN_DIAS} días y ${MIN_KM} km; el rendimiento pesa con ${MIN_TRAMOS} tramos y ${MIN_LITROS} litros medidos · `
-    + `el chofer de cada día sale de la Planilla de Salidas Diarias${INFO.salDesde ? ' (desde ' + fdS(INFO.salDesde) + ')' : ' (todavía no se leyó ninguna)'} · clic en un chofer para filtrar`;
+    + `el chofer de cada día sale de la Planilla de Salidas Diarias${INFO.salDesde ? ' (desde ' + fdS(INFO.salDesde) + ')' : ''}; los días anteriores se estiman por quién cargó combustible en ese camión (“est.”) · clic en un chofer para filtrar`;
 
   /* ---- choferes ---- */
   const col = s => s >= 80 ? 'var(--ok)' : s >= 65 ? 'var(--warn)' : 'var(--bad)';
@@ -526,7 +539,7 @@ function render() {
     {k:'ex100', t:'Excesos c/100 km', f:(v, o) => o.km ? `<span title="${fmt(o.ex)} excesos en ${fmt(o.km)} km">${fmt(v, 1)}</span>` : '–'},
     {k:'scoreGps', t:'Centro Monit.', f:v => isFinite(v) ? fmt(v) : '–'},
     {k:'km', t:'Km', f:(v, o) => o.km ? fmt(v) : '<span style="color:var(--muted)" title="El móvil no está en el Centro de Monitoreo">sin GPS</span>'},
-    {k:'nd', t:'Días', f:v => fmt(v)},
+    {k:'nd', t:'Días', f:(v, o) => `${fmt(v)}${o.dEst.size ? ` <span style="color:var(--warn);font-size:11px" title="Días sin Planilla de Salidas: el chofer se estimó por quién cargó combustible en ese camión">(${o.dEst.size} est.)</span>` : ''}`},
     {k:'principal', t:'Vehículos', l:1, f:v => `<span style="color:var(--muted)">${esc(v.slice(0, 3).join(', '))}</span>`},
   ], C, o => o.k === $('fCho').value, o => { $('fCho').value = $('fCho').value === o.k ? '' : o.k; render(); });
   const top = C.filter(o => o.estado === 'ok' && isFinite(o.score))[0];
