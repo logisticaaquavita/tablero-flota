@@ -4,7 +4,7 @@ Bot que lee YPF Ruta (Centro de Monitoreo y YPF en Ruta) y la Planilla de Salida
 y publica el tablero de gestión de flota.
 
 ## Cómo funciona en la nube
-- GitHub Actions corre `nube.py` **cada 10 minutos** (y cada vez que se publica un cambio).
+- GitHub Actions corre `nube.py` **cada 5 minutos** (y cada vez que se publica un cambio).
 - El tablero se publica en GitHub Pages (rama `gh-pages`).
 - **Todo dato de la flota se publica encriptado** (`datos.enc`, `estado.enc`): sin la clave del
   tablero no se puede ver nada. Las claves de YPF están solo en los secretos de GitHub.

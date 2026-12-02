@@ -1,7 +1,7 @@
 """
 Corrida en la nube (GitHub Actions) del tablero de flota YPF Ruta.
 
-Cada 10 minutos GitHub ejecuta este script, que:
+Cada 5 minutos GitHub ejecuta este script, que:
   1. Recupera el estado guardado (historial GPS, consumos, reportes, planilla, cookies)
      desde publicado/estado.enc, encriptado con CLAVE_ESTADO.
   2. Corre una vez el bot (ypf_ruta_bot.py --una-vez).

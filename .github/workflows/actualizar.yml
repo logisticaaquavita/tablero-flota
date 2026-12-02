@@ -2,7 +2,7 @@ name: Actualizar tablero
 
 on:
   schedule:
-    - cron: "*/10 * * * *"   # cada 10 minutos (GitHub a veces lo demora unos minutos)
+    - cron: "*/5 * * * *"    # cada 5 minutos (GitHub a veces lo demora unos minutos)
   workflow_dispatch:           # botón "Run workflow" para correrlo a mano
   push:
     branches: [main]           # cuando publicás un cambio, se actualiza enseguida
@@ -63,13 +63,13 @@ jobs:
           git push -q --force "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" gh-pages
 
       # GitHub a veces no dispara el horario programado (o lo atrasa mucho): cada corrida deja
-      # programada la siguiente para 10 minutos después de haber empezado. El "cron" queda de respaldo.
+      # programada la siguiente para 5 minutos después de haber empezado. El "cron" queda de respaldo.
       - name: Programar la próxima actualización
         if: always() && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          espera=$(( 600 - ($(date +%s) - INICIO) ))
+          espera=$(( 300 - ($(date +%s) - INICIO) ))
           if [ "$espera" -gt 0 ]; then sleep "$espera"; fi
           otras=$(gh api "repos/${{ github.repository }}/actions/workflows/actualizar.yml/runs?per_page=20" \
             --jq '[.workflow_runs[] | select(.id != ${{ github.run_id }} and (.status=="queued" or .status=="in_progress" or .status=="pending" or .status=="waiting"))] | length')

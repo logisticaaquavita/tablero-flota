@@ -429,7 +429,7 @@ function renderAhora(ver) {
     k('Km hoy', fmt(tot('km')), `${fmt(tot('hr'), 1)} h de ralentí`),
     k('Cargado hoy', fmt(sum(cargHoy, c => c.litros)) + ' <small>L</small>', cargHoy.length ? `${cargHoy.length} carga${cargHoy.length > 1 ? 's' : ''} · $ ${fmt(sum(cargHoy, c => c.importe) / 1000)} mil` : 'sin cargas todavía'),
   ].join('');
-  $('subAhora').textContent = `Datos del Centro de Monitoreo · última actualización ${INFO.actualizado ? hace(INFO.actualizado) : '–'} (se actualiza cada 10 minutos) · primero los que están en ralentí`;
+  $('subAhora').textContent = `Datos del Centro de Monitoreo · última actualización ${INFO.actualizado ? hace(INFO.actualizado) : '–'} (se actualiza cada 5 minutos) · primero los que están en ralentí`;
   const col = {'En movimiento': 'var(--ok)', 'Ralentí': 'var(--warn)', 'Detenido': '#9aa5b1', 'Sin señal': 'var(--bad)'};
   const lim = 80;
   $('tAhora').innerHTML = !filas.length ? '<tr><td class="vacio">Sin datos en vivo</td></tr>' :
@@ -457,7 +457,7 @@ function render() {
   const p = P();
   const fd = s => s ? s.split('-').reverse().join('/') : '–';
   EN_CURSO = desde === hasta && hasta === iso(new Date());
-  $('tResumen').textContent = EN_CURSO ? `Resumen de hoy · ${fd(desde)} (día en curso, se actualiza cada 10 minutos)`
+  $('tResumen').textContent = EN_CURSO ? `Resumen de hoy · ${fd(desde)} (día en curso, se actualiza cada 5 minutos)`
     : `Resumen · ${fd(desde)} al ${fd(hasta)} (${dias} días) · comparado con ${fd(d2)} al ${fd(h2)}`;
   renderAhora(EN_CURSO);
   const act = [$('fVeh').value && 'Vehículo: ' + $('fVeh').value, $('fCho').value && 'Chofer: ' + $('fCho').value].filter(Boolean);
