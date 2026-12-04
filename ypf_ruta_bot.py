@@ -1062,6 +1062,53 @@ def diagnostico_reportes(driver):
     diag_analitica(driver)
 
 
+def diag_monitoreo(driver):
+    """Recorre las secciones del Centro de Monitoreo y anota qué datos trae cada una (sin valores sensibles)."""
+    try:
+        devs = consultar_vivo(driver) or []
+        log(f"DIAG vivo: {len(devs)} equipos · patentes: {sorted((d.get('automotor_plate') or d.get('alias') or '?') for d in devs)}")
+        log(f"DIAG vivo campos: {sorted(devs[0].keys()) if devs else []}")
+    except Exception as e:
+        log(f"DIAG vivo: falló {str(e)[:150]}")
+    driver.get("https://monitoreoruta.com/OnlineTracking/Index/es"); time.sleep(8)
+    links = []
+    for a in driver.find_elements(By.CSS_SELECTOR, "a[href]"):
+        t, h = (a.text or "").strip(), a.get_attribute("href") or ""
+        if t and "monitoreoruta.com" in h and len(t) < 30 and not re.search(r"logout|salir|signout", h, re.I):
+            links.append((t, h.split("#")[0]))
+    links = list(dict.fromkeys(links))
+    log("DIAG nav: " + " | ".join(f"{t} -> {re.sub(r'^https?://[^/]+', '', h)}" for t, h in links))
+    vistos = set()
+    for t, h in links:
+        if h in vistos or re.search(r"OnlineTracking|Analytics|Config|Account|Home", h, re.I):
+            continue
+        vistos.add(h)
+        try:
+            driver.get_log("performance"); driver.get(h); time.sleep(15)
+            pedidos = []
+            for ent in driver.get_log("performance"):
+                m = json.loads(ent["message"])["message"]
+                if m.get("method") == "Network.requestWillBeSent":
+                    u = m["params"]["request"]["url"]
+                    if not re.search(r"\.(js|css|png|svg|jpg|woff2?|gif|ico)(\?|$)|google|tile|osm|KeepSession", u):
+                        pedidos.append(re.sub(r"^https?://", "", u)[:130])
+            log(f"DIAG [{t}] pedidos: {' || '.join(list(dict.fromkeys(pedidos))[:25])}")
+            for u, cuerpo in respuestas_json(driver):
+                for ruta, filas in listas_de_registros(cuerpo):
+                    pl = [aplanar(f) for f in filas]
+                    claves = sorted({k for f in pl[:30] for k in f})
+                    log(f"DIAG [{t}] {re.sub(r'^https?://[^/]+', '', u)[:90]} {ruta}: {len(pl)} filas · {', '.join(claves)[:1200]}")
+                    for k in claves:
+                        if re.search(r"event|tipo|type|desc|categ|name|nombre|alert|rule|regla|motivo|reason|level|nivel|speed|veloc", k, re.I) and not re.search(r"driver|conductor|plate|patente|alias|address|user|email", k, re.I):
+                            vals = list(dict.fromkeys(str(f.get(k))[:50] for f in pl if f.get(k) not in (None, "")))
+                            if vals:
+                                log(f"DIAG [{t}]   {k}: {' | '.join(vals[:40])}")
+            txt = re.sub(r"\s+", " ", driver.find_element(By.TAG_NAME, "body").text)[:900]
+            log(f"DIAG [{t}] texto: {txt}")
+        except Exception as e:
+            log(f"DIAG [{t}]: falló {str(e)[:150]}")
+
+
 def diag_analitica(driver):
     base = "https://www.analiticaruta.com/Dashboard/Index?view=FleetUse"
     try:
@@ -1125,7 +1172,8 @@ def actualizar_reportes(driver):
             break
     t0 = time.time()
     if os.getenv("DIAGNOSTICO_REPORTES"):
-        diagnostico_reportes(driver)
+        diag_monitoreo(driver)
+        driver.get(URL_REPORTES); time.sleep(6)
     # 1) Distancia: si no hay historial, 90 días; si hay, desde ayer
     dias_guardados = {k.split("|")[0] for k in dist}
     desde = hoy - timedelta(days=DIAS_HISTORICO - 1) if not dias_guardados else hoy - timedelta(days=1)
