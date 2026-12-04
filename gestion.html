@@ -149,6 +149,16 @@ header.marca .logo{height:58px;background:#fff;border-radius:12px;padding:4px 10
     </div>
   </div>
 
+  <h2 class="sec">Alertas de YPF (Monitor del Centro de Monitoreo)</h2>
+  <div class="card">
+    <h3><span class="semcard" data-nec="alertas,planilla"></span>Alertas de YPF · baches, excesos de velocidad y demás eventos</h3>
+    <div class="rapidos" id="alVista" style="margin:6px 0 8px"><button data-v="patente" class="on">Por vehículo</button><button data-v="chofer">Por chofer</button><button data-v="fecha">Por día</button><button data-v="tipo">Por tipo de alerta</button></div>
+    <p class="sub" id="subAl">Las alertas que muestra YPF en Monitor, tal cual. Excesos de velocidad según la velocidad registrada: <b>30–70 km/h</b>, <b>70–80 km/h</b> y <b style="color:var(--bad)">más de 80 km/h (muy graves)</b> · clic en una fila para filtrar</p>
+    <div class="tw"><table id="tAl"></table></div>
+    <h3 style="margin-top:18px;font-size:14px">Detalle de cada alerta</h3>
+    <div class="tw"><table id="tAlDet"></table></div>
+  </div>
+
   <h2 class="sec">Incidentes de manejo</h2>
   <div class="card">
     <h3><span class="semcard" data-nec="manejo,distancia,planilla"></span>Incidentes de manejo · mismos eventos que el Perfil de conducción de YPF</h3>
@@ -184,7 +194,7 @@ header.marca .logo{height:58px;background:#fff;border-radius:12px;padding:4px 10
    - Centro de Monitoreo · Recorridos diarios: km, horas de motor, ralentí, excesos (por vehículo y día)
    - YPF en Ruta · Consumos: cargas con litros, $, chofer y tramos de km/L
    ===================================================================== */
-let CONSULTAS = [], REG = [], CARGAS = [], HOY = new Date(), INFO = {}, VEHINFO = {}, VIVO = [], SALHOY = {}, EN_CURSO = false;
+let ALERTAS = [], CONSULTAS = [], REG = [], CARGAS = [], HOY = new Date(), INFO = {}, VEHINFO = {}, VIVO = [], SALHOY = {}, EN_CURSO = false;
 const iso = d => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
 function fechaISO(t) {             // "26/11/2026" o "25/11/2026 13:26:01" -> "2026-11-26"
   const m = String(t || '').match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/);
@@ -230,6 +240,16 @@ function prepararDatos(D) {
     return null; };
   CARGAS.forEach(c => { c.cargador = c.chofer; });
   CARGAS.forEach(c => { const pl = choferDe(c.patente, c.fecha); c.choferEst = !pl; c.chofer = pl || (c.cargador !== '(sin chofer)' ? c.cargador : null); c.reparto = repartoDe(c.patente, c.fecha); });
+  // Alertas del Monitor (YPF): la hora viene en UTC (GMT+0); se pasa a hora local
+  const aFecha = t => { const m = String(t || '').match(/\/Date\((-?\d+)/); if (m) return new Date(+m[1]);
+    const x = String(t || ''); return x ? new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(x) ? x : x + 'Z') : null; };
+  ALERTAS = (F['Centro de Monitoreo · Alertas'] || []).map(a => { const d = aFecha(a.Fecha); if (!d || isNaN(d)) return null;
+      const f = iso(d), pat = String(a.Patente || '').toUpperCase(), tipo = String(a.Tipo || 'Sin tipo').trim(), vel = a.Velocidad != null && a.Velocidad !== '' ? n(a.Velocidad) : NaN;
+      const esExc = /velocidad|exceso|speed/i.test(tipo), esBache = /bache|pothole|bump|pozo/i.test(tipo + ' ' + (a.Mensaje || ''));
+      const banda = !esExc || !isFinite(vel) ? '' : vel > 80 ? 'mas80' : vel >= 70 ? '70a80' : vel >= 30 ? '30a70' : 'menos30';
+      return {ts: d.getTime(), fecha: f, hora: d.toLocaleTimeString('es-AR', {hour: '2-digit', minute: '2-digit', hour12: false}), patente: pat, tipo, vel, esExc, esBache, banda,
+        chofer: SAL[f + '|' + pat]?.Chofer || (a.Conductor && a.Conductor !== '-' ? a.Conductor : null), reparto: SAL[f + '|' + pat]?.Reparto || null,
+        lat: a.Lat, lon: a.Lon, prioridad: a.Prioridad}; }).filter(Boolean);
   const salDesde = Object.keys(SAL).map(k => k.split('|')[0]).sort()[0];
   REG = rec.map(r => { const f = fechaISO(r.Fecha), pat = String(r.Patente || '').trim().toUpperCase(), m = man[f + '|' + pat] || {};
       const hmotor = n(r.MotorEncendido_h), hr = n(r.Ralenti_horas);
@@ -301,8 +321,8 @@ const mins = h => !isFinite(h) ? '–' : `${fmt(h * 60)} min`;   // horas -> "36
 const sum = (a, f) => a.reduce((s, x) => s + (f ? f(x) : x), 0);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const P = () => ({obj: +$('pObj').value || 4.5, lh: +$('pRal').value || 0, precio: +$('pPrecio').value || INFO.precio || 0});
-let orden = {tVeh: {k: 'pkm', asc: false}, tCho: null, tInc: {k: 'inc', asc: false}};
-let INC_VISTA = 'patente';   // ranking: completos, parciales y en evaluación (clic en un título para reordenar)
+let orden = {tAl: {k: 'total', asc: false}, tAlDet: {k: 'ts', asc: false}, tVeh: {k: 'pkm', asc: false}, tCho: null, tInc: {k: 'inc', asc: false}};
+let INC_VISTA = 'patente', AL_VISTA = 'patente';   // ranking: completos, parciales y en evaluación (clic en un título para reordenar)
 
 /* ============================== filtros ============================== */
 function llenarFiltros() {
@@ -331,6 +351,7 @@ function aplicarRapido(r) {
   render();
 }
 document.querySelectorAll('#rapidos button').forEach(b => b.onclick = () => aplicarRapido(b.dataset.r));
+document.querySelectorAll('#alVista button').forEach(b => b.onclick = () => { AL_VISTA = b.dataset.v; FIL.tAl = {}; document.querySelectorAll('#alVista button').forEach(x => x.classList.toggle('on', x === b)); render(); });
 document.querySelectorAll('#incVista button').forEach(b => b.onclick = () => { INC_VISTA = b.dataset.v; FIL.tInc = {}; document.querySelectorAll('#incVista button').forEach(x => x.classList.toggle('on', x === b)); render(); });
 ['fDesde','fHasta'].forEach(id => $(id).addEventListener('change', () => { document.querySelectorAll('#rapidos button').forEach(x => x.classList.remove('on')); render(); }));
 ['fVeh','fCho','fRep','pObj','pRal','pPrecio'].forEach(id => $(id).addEventListener('input', render));
@@ -498,7 +519,7 @@ function render() {
   const act = [$('fVeh').value && 'Vehículo: ' + $('fVeh').value, $('fCho').value && 'Chofer: ' + $('fCho').value].filter(Boolean);
   $('activos').textContent = act.length ? 'Filtrando por → ' + act.join(' · ') : '';
   if (!regs.length && !regs.cargas.length) {
-    ['kpis','alertas','tVeh','gKm','gMotor','tInc','tRep','tCho','gTend'].forEach(id => $(id).innerHTML = '<div class="vacio">Sin datos para estos filtros</div>'); $('premio').innerHTML = '';
+    ['kpis','alertas','tVeh','gKm','gMotor','tAl','tAlDet','tInc','tRep','tCho','gTend'].forEach(id => $(id).innerHTML = '<div class="vacio">Sin datos para estos filtros</div>'); $('premio').innerHTML = '';
     return;
   }
   const T = totales(regs), A = totales(ant), F = totales(flota);
@@ -599,6 +620,52 @@ function render() {
     else $('gKm').innerHTML = '<div class="vacio">Sin datos de recorrido</div>';
     const VM = VV.filter(o => isFinite(o.hm) && o.hm > 0);
     if (VM.length) motor('gMotor', VM.slice().sort((a, b) => b.hm - a.hm)); else $('gMotor').innerHTML = '<div class="vacio">Sin datos de motor</div>';
+  }
+
+  /* ---- alertas de YPF (Monitor) ---- */
+  const vF = $('fVeh').value, cF = $('fCho').value, rF = $('fRep').value;
+  const AL = ALERTAS.filter(a => a.fecha >= desde && a.fecha <= hasta && (!vF || a.patente === vF) && (!cF || a.chofer === cF) && (!rF || a.reparto === rF));
+  const tiposTop = Object.entries(AL.reduce((m, a) => (m[a.tipo] = (m[a.tipo] || 0) + 1, m), {})).sort((a, b) => b[1] - a[1])
+    .map(x => x[0]).filter(t => !/velocidad|exceso|speed/i.test(t) && !/bache|pothole|bump/i.test(t)).slice(0, 6);
+  const grupos = {};
+  AL.forEach(a => { const k = (AL_VISTA === 'tipo' ? a.tipo : a[AL_VISTA]) || '(sin dato)';
+    const o = grupos[k] ||= {k, total: 0, b30: 0, b70: 0, b80: 0, bMenos: 0, excSinVel: 0, baches: 0, otros: {}, velMax: NaN, quien: {}};
+    o.total++; if (a.esBache) o.baches++;
+    if (a.esExc) { if (a.banda === 'mas80') o.b80++; else if (a.banda === '70a80') o.b70++; else if (a.banda === '30a70') o.b30++; else if (a.banda === 'menos30') o.bMenos++; else o.excSinVel++;
+      if (isFinite(a.vel)) o.velMax = isFinite(o.velMax) ? Math.max(o.velMax, a.vel) : a.vel; }
+    o.otros[a.tipo] = (o.otros[a.tipo] || 0) + 1;
+    const q = AL_VISTA === 'patente' ? a.chofer : a.patente; if (q) o.quien[q] = (o.quien[q] || 0) + 1; });
+  const G = Object.values(grupos).map(o => { tiposTop.forEach((t, i) => o['t' + i] = o.otros[t] || 0); o.principal = Object.entries(o.quien).sort((a, b) => b[1] - a[1]).map(x => x[0]); return o; });
+  const fdA = s => s ? s.split('-').reverse().join('/') : '';
+  if (!ALERTAS.length) {
+    $('tAl').innerHTML = '<tr><td class="vacio">Todavía no hay alertas guardadas: el bot empieza a juntarlas desde ahora (mirá el semáforo "Alertas del Monitor")</td></tr>'; $('tAlDet').innerHTML = '';
+  } else {
+    const cnt = (v, cls) => !v ? '0' : `<span class="chip ${cls}">${fmt(v)}</span>`;
+    tabla('tAl', [
+      {k:'k', t: {patente: 'Vehículo', chofer: 'Chofer', fecha: 'Día', tipo: 'Tipo de alerta'}[AL_VISTA], l:1, ft:v => AL_VISTA === 'fecha' ? fdA(v) : v, f:v => `<b>${esc(AL_VISTA === 'fecha' ? fdA(v) : v)}</b>`},
+      {k:'total', t:'Total alertas', f:v => `<b>${fmt(v)}</b>`},
+      {k:'b30', t:'Excesos 30–70 km/h', f:v => cnt(v, 'warn')},
+      {k:'b70', t:'Excesos 70–80 km/h', f:v => cnt(v, 'warn')},
+      {k:'b80', t:'Excesos +80 km/h · muy graves', f:v => cnt(v, 'bad')},
+      {k:'velMax', t:'Vel. máx. en exceso', f:v => isFinite(v) ? `<span style="${v > 80 ? 'color:var(--bad);font-weight:700' : ''}">${fmt(v)} km/h</span>` : '–'},
+      {k:'baches', t:'Baches', f:v => cnt(v, 'warn')},
+      ...(AL_VISTA === 'tipo' ? [] : tiposTop.map((t, i) => ({k: 't' + i, t: esc(t), f:v => v ? fmt(v) : '0'}))),
+      ...(AL_VISTA === 'tipo' || AL_VISTA === 'fecha' ? [] : [{k:'principal', t: AL_VISTA === 'patente' ? 'Chofer principal' : 'Vehículos', l:1, f:v => `<span style="color:var(--muted)">${esc(v.slice(0, 3).join(', ') || '–')}</span>`}]),
+    ], G, o => AL_VISTA === 'patente' ? o.k === vF : AL_VISTA === 'chofer' ? o.k === cF : false,
+      o => { if (AL_VISTA === 'patente') { $('fVeh').value = vF === o.k ? '' : o.k; render(); }
+             else if (AL_VISTA === 'chofer') { $('fCho').value = cF === o.k ? '' : o.k; render(); }
+             else if (AL_VISTA === 'fecha') { $('fDesde').value = $('fHasta').value = o.k; document.querySelectorAll('#rapidos button').forEach(x => x.classList.remove('on')); render(); }
+             else { FIL.tAlDet = {tipo: o.k}; render(); } });
+    const grav = a => a.banda === 'mas80' ? '<span class="chip bad">Muy grave · +80</span>' : a.banda === '70a80' ? '<span class="chip warn">70–80</span>' : a.banda === '30a70' ? '<span class="chip warn">30–70</span>' : a.esBache ? '<span class="chip warn">Bache</span>' : '';
+    tabla('tAlDet', [
+      {k:'ts', t:'Fecha y hora', l:1, ft:(v, o) => fdA(o.fecha), f:(v, o) => `${fdA(o.fecha)} ${o.hora}`},
+      {k:'patente', t:'Vehículo', l:1, f:v => `<b>${esc(v)}</b>`},
+      {k:'chofer', t:'Chofer', l:1, f:v => esc(v || '–')},
+      {k:'tipo', t:'Tipo de alerta', l:1, f:v => esc(v)},
+      {k:'vel', t:'Velocidad', f:v => isFinite(v) ? fmt(v) + ' km/h' : '–'},
+      {k:'banda', t:'Gravedad', l:1, ft:(v, o) => sinHtml(grav(o)), f:(v, o) => grav(o)},
+      {k:'lat', t:'Mapa', f:(v, o) => o.lat && o.lon ? `<a href="https://www.google.com/maps?q=${o.lat},${o.lon}" target="_blank" rel="noopener" onclick="event.stopPropagation()">Ver 📍</a>` : ''},
+    ], AL.slice().sort((a, b) => b.ts - a.ts).slice(0, 500), () => false, () => {});
   }
 
   /* ---- incidentes ---- */

@@ -1265,8 +1265,11 @@ const [base, headers, cb] = arguments;
     let items = [], total = null, pagina = 0;
     while (pagina < 60) {
       const u = base.replace(/page=\d+/, 'page=' + pagina).replace(/pageSize=\d+/, 'pageSize=100');
-      const r = await fetch(u, {headers, credentials: 'include'}).then(x => x.json());
-      const v = (r && r.value) || {};
+      const resp = await fetch(u, {headers});
+      const txt = await resp.text();
+      let r = null; try { r = JSON.parse(txt); } catch (e) {}
+      if (!r || !r.value) return cb({error: 'HTTP ' + resp.status + ' · claves: ' + (r ? Object.keys(r).join(',') : 'no es JSON') + ' · error: ' + JSON.stringify(r && r.error).slice(0, 200) + ' · estado: ' + JSON.stringify(r && r.requestStatus).slice(0, 100)});
+      const v = r.value;
       const it = v.items || [];
       total = v.total;
       items = items.concat(it);
