@@ -61,6 +61,10 @@
   .bar i{display:block;height:100%}
   .legend{display:flex;gap:16px;font-size:12px;color:var(--muted);margin-bottom:6px}
   .legend span::before{content:"";display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px;background:var(--c)}
+  tr.filtro th{padding:4px 4px 8px;cursor:default;border-bottom:1px solid var(--line)}
+  tr.filtro input{width:100%;min-width:54px;font:inherit;font-size:12px;padding:4px 6px;border:1px solid var(--line);border-radius:6px;font-weight:400;text-transform:none;letter-spacing:0;color:var(--ink)}
+  tr.filtro input:not(:placeholder-shown){border-color:var(--accent);background:#eaf3fb}
+  .cuenta{font-size:11px;color:var(--muted);margin-top:6px}
   .vacio{padding:24px;text-align:center;color:var(--muted);font-size:14px}
   .nota{font-size:11px;color:var(--muted);margin-top:8px}
   svg text{font-family:inherit}
@@ -266,6 +270,7 @@ function estimarLitrosPorDia(precioProm) {
 /* ============================== utilidades ============================== */
 const $ = id => document.getElementById(id);
 const fmt = (n, d = 0) => (n == null || isNaN(n) || !isFinite(n)) ? '–' : n.toLocaleString('es-AR', {minimumFractionDigits: d, maximumFractionDigits: d});
+const mins = h => !isFinite(h) ? '–' : `${fmt(h * 60)} min`;   // horas -> "36 min"
 const sum = (a, f) => a.reduce((s, x) => s + (f ? f(x) : x), 0);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const P = () => ({obj: +$('pObj').value || 4.5, lh: +$('pRal').value || 0, precio: +$('pPrecio').value || INFO.precio || 0});
@@ -300,7 +305,7 @@ function aplicarRapido(r) {
 document.querySelectorAll('#rapidos button').forEach(b => b.onclick = () => aplicarRapido(b.dataset.r));
 ['fDesde','fHasta'].forEach(id => $(id).addEventListener('change', () => { document.querySelectorAll('#rapidos button').forEach(x => x.classList.remove('on')); render(); }));
 ['fVeh','fCho','fRep','pObj','pRal','pPrecio'].forEach(id => $(id).addEventListener('input', render));
-$('limpiar').onclick = () => { $('fVeh').value = ''; $('fCho').value = ''; $('fRep').value = ''; aplicarRapido('mes'); };
+$('limpiar').onclick = () => { Object.keys(FIL).forEach(k => FIL[k] = {}); $('fVeh').value = ''; $('fCho').value = ''; $('fRep').value = ''; aplicarRapido('mes'); };
 
 function filtrar(desde, hasta, soloFechas) {
   const v = soloFechas ? '' : $('fVeh').value, c = soloFechas ? '' : $('fCho').value, rp = soloFechas ? '' : $('fRep').value;
@@ -343,7 +348,7 @@ function agrupar(regs, clave) {
     const kml = clave === 'chofer' || clave === 'reparto' ? kmlE
       : isFinite(kmlGps) ? kmlGps : (o.litT > 0 && o.kmT / o.litT >= 1.5 && o.kmT / o.litT <= 10 ? o.kmT / o.litT : NaN);
     o.kmlEstimado = clave === 'patente' && !isFinite(kmlGps) && isFinite(kml);
-    return {...o, nd, kml, kmd: nd ? o.km / nd : NaN, hm: nd ? hm / nd : NaN, hrd: nd ? o.hr / nd : NaN,
+    return {...o, nd, kml, kmd: nd ? o.km / nd : NaN, hm: nd ? hm / nd : NaN, hrd: nd ? o.hr / nd : NaN, ralMin: nd ? o.hr / nd * 60 : NaN,
       ralPct: hm ? o.hr / hm * 100 : NaN, ex100: o.km > 20 ? o.ex / o.km * 100 : NaN,
       fr100: o.km > 20 ? o.fr / o.km * 100 : NaN, ac100: o.km > 20 ? o.ac / o.km * 100 : NaN, scoreGps: o.skm ? o.sk / o.skm : NaN,
       pkm: clave === 'chofer' || clave === 'reparto' ? (o.kmE ? o.impE / o.kmE : NaN) : isFinite(kml) ? precio / kml : NaN, precio,
@@ -426,7 +431,7 @@ function renderAhora(ver) {
     k('🟠 En ralentí ahora', cnt('Ralentí'), 'motor encendido sin circular', cnt('Ralentí') ? 'var(--warn)' : ''),
     k('⚪ Detenidos', cnt('Detenido'), 'motor apagado'),
     k('🔴 Sin señal', cnt('Sin señal'), '', cnt('Sin señal') ? 'var(--bad)' : ''),
-    k('Km hoy', fmt(tot('km')), `${fmt(tot('hr'), 1)} h de ralentí`),
+    k('Km hoy', fmt(tot('km')), `${mins(tot('hr'))} de ralentí`),
     k('Cargado hoy', fmt(sum(cargHoy, c => c.litros)) + ' <small>L</small>', cargHoy.length ? `${cargHoy.length} carga${cargHoy.length > 1 ? 's' : ''} · $ ${fmt(sum(cargHoy, c => c.importe) / 1000)} mil` : 'sin cargas todavía'),
   ].join('');
   $('subAhora').textContent = `Datos del Centro de Monitoreo · última actualización ${INFO.actualizado ? hace(INFO.actualizado) : '–'} (se actualiza cada 5 minutos) · primero los que están en ralentí`;
@@ -439,7 +444,7 @@ function renderAhora(ver) {
       <td style="${x.velocidad > lim ? 'color:var(--bad);font-weight:700' : ''}">${x.estado === 'En movimiento' ? fmt(x.velocidad) + ' km/h' : '–'}</td>
       <td>${x.ralenti_min != null ? `<span class="chip ${x.ralenti_min >= 15 ? 'bad' : 'warn'}">${x.ralenti_min} min</span>` : '–'}</td>
       <td>${x.km != null ? fmt(x.km) : '–'}</td><td>${x.hmotor != null ? fmt(x.hmotor, 1) + ' h' : '–'}</td>
-      <td>${x.hr != null ? `<span class="chip ${x.hmotor && x.hr / x.hmotor > 0.3 ? 'bad' : x.hmotor && x.hr / x.hmotor > 0.18 ? 'warn' : 'ok'}">${fmt(x.hr, 1)} h</span>` : '–'}</td>
+      <td>${x.hr != null ? `<span class="chip ${x.hmotor && x.hr / x.hmotor > 0.3 ? 'bad' : x.hmotor && x.hr / x.hmotor > 0.18 ? 'warn' : 'ok'}">${mins(x.hr)}</span>` : '–'}</td>
       <td>${x.ex ? `<span class="chip bad">${x.ex}</span>` : x.ex === 0 ? '0' : '–'}</td>
       <td>${x.litros ? fmt(x.litros) + ' L' : '–'}</td>
       <td style="text-align:left">${esc(x.chofer) || '–'}</td><td>${esc(x.reparto) || '–'}</td>
@@ -475,8 +480,8 @@ function render() {
       : ['Rendimiento', `${fmt(T.kml, 2)} <small>km/L</small>`, isFinite(T.kml) ? delta(T.kml, A.kml, true) : '<div class="delta eq">faltan odómetros válidos</div>'],
     ['Gasto en combustible', plata(T.importe), delta(T.importe, A.importe, false) + `<div class="delta eq">${fmt(T.lit)} litros · ${T.lit ? '$ ' + fmt(T.importe / T.lit) + '/L' : ''}</div>`],
     ['Km por camión por día', isFinite(T.kmd) ? `${fmt(T.kmd)} <small>km</small>` : '–', isFinite(T.kmd) ? delta(T.kmd, A.kmd, false) : '<div class="delta eq">sin datos de recorrido</div>'],
-    ['Horas de motor por día', isFinite(T.hm) ? `${fmt(T.hm, 1)} <small>h</small>` : '–', isFinite(T.hm) ? delta(T.hm, A.hm, false) + `<div class="delta ${T.ralPct > 20 ? 'down' : 'eq'}">${fmt(T.hrd, 1)} h de ralentí (${fmt(T.ralPct)}%)</div>` : ''],
-    ['Combustible perdido en ralentí', T.hr ? plata(costoRal) : '–', (T.hr ? delta(costoRal, A.hr * p.lh * p.precio, false) : '') + `<div class="delta eq">≈ ${fmt(T.hr * p.lh)} litros · ${fmt(T.hr, 1)} h</div>`],
+    ['Horas de motor por día', isFinite(T.hm) ? `${fmt(T.hm, 1)} <small>h</small>` : '–', isFinite(T.hm) ? delta(T.hm, A.hm, false) + `<div class="delta ${T.ralPct > 20 ? 'down' : 'eq'}">${mins(T.hrd)} de ralentí por día (${fmt(T.ralPct)}%)</div>` : ''],
+    ['Combustible perdido en ralentí', T.hr ? plata(costoRal) : '–', (T.hr ? delta(costoRal, A.hr * p.lh * p.precio, false) : '') + `<div class="delta eq">≈ ${fmt(T.hr * p.lh)} litros · ${mins(T.hr)} en total</div>`],
     ['Puntaje de manejo', isFinite(T.score) ? `${fmt(T.score)} <small>/100</small>` : '–', isFinite(T.score) ? delta(T.score, A.score, true, 1, 'pts') : ''],
   ].map(([t, v, d]) => `<div class="kpi"><div class="t">${t}</div><div class="v">${v}</div>${d}</div>`).join('');
 
@@ -516,8 +521,8 @@ function render() {
   if (peorCons && peorCons.vs < -10) al.push(['bad', 'Consumo', `${peorCons.k} rinde ${fmt(peorCons.kml, 1)} km/L`,
     `${fmt(-peorCons.vs)}% menos que la flota${isFinite(peorCons.kmlAnt) && peorCons.kml < peorCons.kmlAnt ? ', y empeoró vs el período anterior' : ''}.`, '→ Revisar en taller (inyectores, filtros, neumáticos)', peorCons.k]);
   const peorRal = V.filter(o => isFinite(o.ralPct)).sort((a, b) => b.hrd - a.hrd)[0];
-  if (peorRal && peorRal.ralPct > 18) al.push([peorRal.ralPct > 30 ? 'bad' : 'warn', 'Ralentí', `${peorRal.k}: ${fmt(peorRal.hrd, 1)} h/día con motor encendido sin circular`,
-    `${fmt(peorRal.ralPct)}% del tiempo de motor · ≈ ${plata(peorRal.ralCosto)} en el período.`, '→ Hablar con el chofer · fijar máximo 1 h/día', peorRal.k]);
+  if (peorRal && peorRal.ralPct > 18) al.push([peorRal.ralPct > 30 ? 'bad' : 'warn', 'Ralentí', `${peorRal.k}: ${mins(peorRal.hrd)} por día con motor encendido sin circular`,
+    `${fmt(peorRal.ralPct)}% del tiempo de motor · ≈ ${plata(peorRal.ralCosto)} en el período.`, '→ Hablar con el chofer · fijar máximo 60 min/día', peorRal.k]);
   const peorExc = V.filter(o => isFinite(o.ex100)).sort((a, b) => b.ex100 - a.ex100)[0];
   if (peorExc && peorExc.ex100 > 1) al.push(['warn', 'Velocidad', `${peorExc.k}: ${fmt(peorExc.ex, 0)} excesos de velocidad`,
     `${fmt(peorExc.ex100, 1)} cada 100 km${peorExc.vmax ? ' · máxima ' + fmt(peorExc.vmax) + ' km/h' : ''} · chofer: ${esc(peorExc.principal[0] || '–')}.`, '→ Hablar con el chofer', peorExc.k]);
@@ -546,7 +551,7 @@ function render() {
     {k:'kmd', t:'Km/día', f:(v, o) => o.conGps ? fmt(v) : '<span style="color:var(--muted)" title="Este vehículo no está en el Centro de Monitoreo">sin GPS</span>'},
     {k:'uso', t:'Días trabajados', f:(v, o) => o.conGps && diasHab ? `${o.nd}/${diasHab}` : '–'},
     {k:'hm', t:'Horas motor/día', f:(v, o) => o.conGps && isFinite(v) ? fmt(v, 1) + ' h' : '–'},
-    {k:'ralPct', t:'Ralentí', f:(v, o) => isFinite(v) && isFinite(o.hrd) && o.hm > 0 ? `<span class="chip ${v > 30 ? 'bad' : v > 18 ? 'warn' : 'ok'}">${fmt(o.hrd, 1)} h · ${fmt(v)}%</span>` : '–'},
+    {k:'ralMin', t:'Ralentí min/día', f:(v, o) => isFinite(v) && o.hm > 0 ? `<span class="chip ${o.ralPct > 30 ? 'bad' : o.ralPct > 18 ? 'warn' : 'ok'}" title="${fmt(o.ralPct)}% del tiempo de motor">${fmt(v)} min · ${fmt(o.ralPct)}%</span>` : '–'},
     {k:'ex', t:'Excesos vel.', f:(v, o) => o.km ? (v ? `<span class="chip ${o.ex100 > 1 ? 'bad' : 'warn'}">${fmt(v)}</span>` : '0') : '–'},
     {k:'kml', t:'Km/L', f:(v, o) => isFinite(v) ? `<b>${fmt(v, 1)}</b>${o.kmlEstimado ? '<span title="Calculado con el odómetro que carga el chofer: puede no ser exacto" style="color:var(--warn)">*</span>' : ''}` : '–'},
     {k:'vs', t:'vs flota', f:v => chip(v)},
@@ -555,14 +560,16 @@ function render() {
     {k:'pkm', t:'$ por km', f:v => isFinite(v) ? '$ ' + fmt(v) : '–'},
     {k:'ralCosto', t:'Ralentí $', f:v => v >= 1000 ? plata(v) : '–'},
     {k:'principal', t:'Chofer principal', l:1, f:v => `<span style="color:var(--muted)">${esc(v[0] || '–')}${v.length > 1 ? ` +${v.length - 1}` : ''}</span>`},
-  ], V, o => o.k === $('fVeh').value, o => { $('fVeh').value = $('fVeh').value === o.k ? '' : o.k; render(); });
+  ], V, o => o.k === $('fVeh').value, o => { $('fVeh').value = $('fVeh').value === o.k ? '' : o.k; render(); }, graficos);
 
-  /* ---- gráficos ---- */
-  const VK = V.filter(o => isFinite(o.kmd));
-  if (VK.length) barras('gKm', VK.sort((a, b) => b.kmd - a.kmd), o => o.kmd, o => o.k, T.kmd, o => o.kmd > T.kmd * 1.3 ? '#d64545' : o.kmd > T.kmd * 1.1 ? '#e19a2b' : '#0a6fb5', v => fmt(v) + ' km');
-  else $('gKm').innerHTML = '<div class="vacio">Sin datos de recorrido en este período</div>';
-  const VM = V.filter(o => isFinite(o.hm) && o.hm > 0);
-  if (VM.length) motor('gMotor', VM.sort((a, b) => b.hm - a.hm)); else $('gMotor').innerHTML = '<div class="vacio">Sin datos de motor en este período</div>';
+  /* ---- gráficos (muestran los vehículos que quedan con los filtros del cuadro de vehículos) ---- */
+  function graficos(VV) {
+    const VK = VV.filter(o => isFinite(o.kmd));
+    if (VK.length) barras('gKm', VK.slice().sort((a, b) => b.kmd - a.kmd), o => o.kmd, o => o.k, T.kmd, o => o.kmd > T.kmd * 1.3 ? '#d64545' : o.kmd > T.kmd * 1.1 ? '#e19a2b' : '#0a6fb5', v => fmt(v) + ' km');
+    else $('gKm').innerHTML = '<div class="vacio">Sin datos de recorrido</div>';
+    const VM = VV.filter(o => isFinite(o.hm) && o.hm > 0);
+    if (VM.length) motor('gMotor', VM.slice().sort((a, b) => b.hm - a.hm)); else $('gMotor').innerHTML = '<div class="vacio">Sin datos de motor</div>';
+  }
 
   /* ---- repartos ---- */
   const R = agrupar(regs, 'reparto').filter(o => o.k && o.k !== 'null');
@@ -573,7 +580,7 @@ function render() {
     {k:'k', t:'Reparto', f:v => `<b>Reparto ${esc(v)}</b>`},
     {k:'nd', t:'Días', f:v => fmt(v)}, {k:'km', t:'Km', f:v => fmt(v)}, {k:'kmd', t:'Km/día', f:v => fmt(v)},
     {k:'hm', t:'Horas motor/día', f:v => isFinite(v) ? fmt(v, 1) + ' h' : '–'},
-    {k:'ralPct', t:'Ralentí', f:(v, o) => isFinite(v) ? `<span class="chip ${v > 30 ? 'bad' : v > 18 ? 'warn' : 'ok'}">${fmt(o.hrd, 1)} h · ${fmt(v)}%</span>` : '–'},
+    {k:'ralMin', t:'Ralentí min/día', f:(v, o) => isFinite(v) ? `<span class="chip ${o.ralPct > 30 ? 'bad' : o.ralPct > 18 ? 'warn' : 'ok'}">${fmt(v)} min · ${fmt(o.ralPct)}%</span>` : '–'},
     {k:'ralCosto', t:'Ralentí $', f:v => v >= 1000 ? plata(v) : '–'},
     {k:'litE', t:'Litros consumidos', f:v => v ? fmt(v) : '–'}, {k:'impE', t:'Gasto', f:v => v ? plata(v) : '–'},
     {k:'kml', t:'Km/L', f:v => isFinite(v) ? `<b>${fmt(v, 1)}</b>` : '–'},
@@ -603,7 +610,7 @@ function render() {
     {k:'ahorro$', t:'Ahorro $', f:v => !isFinite(v) || Math.abs(v) < 500 ? '–' : `<span style="color:${v > 0 ? 'var(--ok)' : 'var(--bad)'}">${v > 0 ? '+' : '−'}${plata(Math.abs(v))}</span>`},
     {k:'litTr', t:'Litros medidos', f:v => v ? fmt(v) : '–'},
     {k:'litros', t:'Litros cargados', f:(v, o) => v ? `${fmt(v)} <span style="color:var(--muted);font-size:11px">(${o.ncargas})</span>` : '–'},
-    {k:'ralPct', t:'Ralentí', f:v => isFinite(v) ? `<span class="chip ${v > 30 ? 'bad' : v > 18 ? 'warn' : 'ok'}">${fmt(v)}%</span>` : '–'},
+    {k:'ralMin', t:'Ralentí min/día', f:(v, o) => isFinite(v) ? `<span class="chip ${o.ralPct > 30 ? 'bad' : o.ralPct > 18 ? 'warn' : 'ok'}" title="${fmt(o.ralPct)}% del tiempo de motor">${fmt(v)} min · ${fmt(o.ralPct)}%</span>` : '–'},
     {k:'ex100', t:'Excesos c/100 km', f:(v, o) => o.km ? `<span title="${fmt(o.ex)} excesos en ${fmt(o.km)} km">${fmt(v, 1)}</span>` : '–'},
     {k:'scoreGps', t:'Centro Monit.', f:v => isFinite(v) ? fmt(v) : '–'},
     {k:'km', t:'Km', f:(v, o) => o.km ? fmt(v) : '<span style="color:var(--muted)" title="El móvil no está en el Centro de Monitoreo">sin GPS</span>'},
@@ -620,16 +627,48 @@ function render() {
   tendencia(regs, desde, hasta, p.obj);
 }
 
-function tabla(id, cols, data, esSel, alClic) {
+/* Filtros por columna en cada cuadro: texto ("pablo", "iveco") o números (">50", "<10", "30-70", ">=5").
+   Se aplican sobre el valor de la columna (ralentí en minutos, %, km...) y se mantienen al actualizar. */
+const FIL = {};
+const sinHtml = h => String(h ?? '').replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
+function cumple(txt, val, filtroTxt) {
+  const f = filtroTxt.trim().replace(/,/g, '.');
+  if (!f) return true;
+  const num = typeof val === 'number' ? val : NaN;
+  let m;
+  if ((m = f.match(/^(>=|<=|>|<|=)\s*(-?\d+(\.\d+)?)$/))) {
+    if (!isFinite(num)) return false;
+    const x = +m[2];
+    return m[1] === '>' ? num > x : m[1] === '<' ? num < x : m[1] === '>=' ? num >= x : m[1] === '<=' ? num <= x : Math.abs(num - x) < 1e-9;
+  }
+  if ((m = f.match(/^(-?\d+(\.\d+)?)\s*(-|a|\.\.)\s*(-?\d+(\.\d+)?)$/))) return isFinite(num) && num >= +m[1] && num <= +m[4];
+  const norm = t => String(t).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+  return norm(txt).includes(norm(filtroTxt.trim()));
+}
+function tabla(id, cols, data, esSel, alClic, alFiltrar) {
   const o = orden[id];
   if (o) data = data.slice().sort((a, b) => { const x = a[o.k], y = b[o.k];
     const r = typeof x === 'number' || typeof y === 'number' ? (isFinite(x) ? x : -1e9) - (isFinite(y) ? y : -1e9) : String(x).localeCompare(String(y));
     return o.asc ? r : -r; });
-  $(id).innerHTML = `<thead><tr>${cols.map(c => `<th class="${c.l ? 'l' : ''}" data-k="${c.k}">${c.t}${o && o.k === c.k ? (o.asc ? ' ▲' : ' ▼') : ''}</th>`).join('')}</tr></thead>
-    <tbody>${data.map((r, i) => `<tr data-i="${i}" class="${esSel(r) ? 'sel' : ''}">${cols.map(c => `<td class="${c.l ? 'l' : ''}">${c.f ? c.f(r[c.k], r) : esc(r[c.k])}</td>`).join('')}</tr>`).join('')}</tbody>`;
-  $(id).querySelectorAll('th').forEach(th => th.onclick = () => { const k = th.dataset.k; orden[id] = {k, asc: orden[id]?.k === k ? !orden[id].asc : false}; render(); });
-  $(id).querySelectorAll('tbody tr').forEach(tr => tr.onclick = () => alClic(data[+tr.dataset.i]));
+  const fil = FIL[id] ||= {};
+  const celdas = data.map(r => cols.map(c => c.f ? c.f(r[c.k], r) : esc(r[c.k])));
+  const visibles = () => data.map((r, i) => i).filter(i => cols.every((c, j) => !fil[c.k] || cumple(sinHtml(celdas[i][j]), c.fv ? c.fv(data[i]) : data[i][c.k], fil[c.k])));
+  const cuerpo = () => { const vis = visibles();
+    $(id).querySelector('tbody').innerHTML = vis.length ? vis.map(i => `<tr data-i="${i}" class="${esSel(data[i]) ? 'sel' : ''}">${cols.map((c, j) => `<td class="${c.l ? 'l' : ''}">${celdas[i][j]}</td>`).join('')}</tr>`).join('')
+      : `<tr><td colspan="${cols.length}" class="vacio">Ninguna fila cumple los filtros</td></tr>`;
+    $(id).querySelectorAll('tbody tr[data-i]').forEach(tr => tr.onclick = () => alClic(data[+tr.dataset.i]));
+    const n = Object.values(fil).filter(Boolean).length, cu = $(id + '_cuenta');
+    if (cu) cu.innerHTML = n ? `Mostrando ${vis.length} de ${data.length} · <a href="#" data-limpia="${id}">quitar filtros de este cuadro</a>` : '';
+    if (alFiltrar) alFiltrar(vis.map(i => data[i]));
+  };
+  $(id).innerHTML = `<thead><tr>${cols.map(c => `<th class="${c.l ? 'l' : ''}" data-k="${c.k}">${c.t}${o && o.k === c.k ? (o.asc ? ' ▲' : ' ▼') : ''}</th>`).join('')}</tr>
+    <tr class="filtro">${cols.map(c => `<th><input data-k="${c.k}" placeholder="filtrar" title="Texto (ej.: pablo) o números (ej.: >50, <10, 30-70)" value="${esc(fil[c.k] || '')}"></th>`).join('')}</tr></thead><tbody></tbody>`;
+  if (!$(id + '_cuenta')) $(id).insertAdjacentHTML('afterend', `<div class="cuenta" id="${id}_cuenta"></div>`);
+  $(id).querySelectorAll('thead tr:first-child th').forEach(th => th.onclick = () => { const k = th.dataset.k; orden[id] = {k, asc: orden[id]?.k === k ? !orden[id].asc : false}; render(); });
+  $(id).querySelectorAll('tr.filtro input').forEach(inp => { inp.onclick = e => e.stopPropagation(); inp.oninput = () => { fil[inp.dataset.k] = inp.value; cuerpo(); }; });
+  cuerpo();
 }
+document.addEventListener('click', e => { const a = e.target.closest('[data-limpia]'); if (!a) return; e.preventDefault(); FIL[a.dataset.limpia] = {}; render(); });
 
 function barras(el, items, val, lab, prom, col, fmtV) {
   const W = 640, h = 26, L = 80, R = 70, H = items.length * h + 22, max = Math.max(...items.map(val), prom) * 1.1 || 1;
@@ -641,14 +680,14 @@ function barras(el, items, val, lab, prom, col, fmtV) {
   $(el).innerHTML = s + '</svg>';
 }
 function motor(el, items) {
-  const W = 640, h = 26, L = 80, R = 110, H = items.length * h + 8, max = Math.max(10, ...items.map(o => o.hm));
+  const W = 640, h = 26, L = 80, R = 150, H = items.length * h + 8, max = Math.max(10, ...items.map(o => o.hm));
   const x = v => (W - L - R) * v / max;
   let s = `<svg viewBox="0 0 ${W} ${H}" width="100%">`;
   items.forEach((o, i) => { const y = i * h + 2, mov = o.hm - o.hrd;
     s += `<text x="${L - 8}" y="${y + 16}" text-anchor="end" font-size="12">${o.k}</text>
     <rect x="${L}" y="${y + 5}" width="${x(mov)}" height="${h - 10}" fill="#0a6fb5" rx="2"/>
     <rect x="${L + x(mov)}" y="${y + 5}" width="${x(o.hrd)}" height="${h - 10}" fill="${o.ralPct > 30 ? '#d64545' : '#e19a2b'}" rx="2"/>
-    <text x="${L + x(o.hm) + 6}" y="${y + 16}" font-size="12">${fmt(o.hm, 1)} h · ${fmt(o.ralPct)}% ral.</text>`; });
+    <text x="${L + x(o.hm) + 6}" y="${y + 16}" font-size="12">${fmt(o.hm, 1)} h · ${mins(o.hrd)} ralentí</text>`; });
   $(el).innerHTML = s + '</svg>';
 }
 function tendencia(regs, desde, hasta, obj) {

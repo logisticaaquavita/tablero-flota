@@ -40,6 +40,9 @@ load_dotenv(BASE / "config.env")
 
 USUARIO = os.getenv("YPF_USUARIO", "").strip()
 CLAVE = os.getenv("YPF_CLAVE", "").strip()
+# YPF en Ruta (Suministro / Tarjetas) puede tener otro usuario o clave que el Centro de Monitoreo
+RUTA_USUARIO = os.getenv("YPF_RUTA_USUARIO", "").strip() or USUARIO
+RUTA_CLAVE = os.getenv("YPF_RUTA_CLAVE", "").strip() or CLAVE
 INTERVALO_MIN = int(os.getenv("INTERVALO_MIN", "15"))
 def limpiar_url(u):
     """Corrige errores comunes al pegar direcciones: comillas, espacios, falta de https://"""
@@ -193,6 +196,7 @@ SSO_YPF_EN_RUTA = "https://produccionypfyer.everilion.com/ilionMVC/custom/YPF/Au
 
 def asegurar_sesion(driver, url):
     """Si la página pide login, lo resuelve: botón 'Sign in' -> email -> Continuar -> contraseña."""
+    usuario, clave = (RUTA_USUARIO, RUTA_CLAVE) if "everilion" in url else (USUARIO, CLAVE)
     # El portal YPF en Ruta (everilion) no acepta el usuario en su propio login:
     # hay que entrar por el login unificado de YPF (ssoaut.ypf.com).
     log(f"  página: {re.sub(r'[?#].*', '', driver.current_url)}")
@@ -220,7 +224,7 @@ def asegurar_sesion(driver, url):
             raise SystemExit("Falta YPF_USUARIO o YPF_CLAVE en config.env")
         log("Login YPF paso 1: email")
         email.clear()
-        email.send_keys(USUARIO)
+        email.send_keys(usuario)
         if not clic_boton(driver, ["continuar", "siguiente", "next", "continue"]):
             email.send_keys(Keys.ENTER)
         try:
@@ -235,11 +239,11 @@ def asegurar_sesion(driver, url):
         clave_el = next(e for e in driver.find_elements(By.CSS_SELECTOR, "input[type=password]") if visible(e))
         # si el formulario también muestra el usuario vacío, lo completa
         for e in driver.find_elements(By.CSS_SELECTOR, "input[type=email], input[type=text]"):
-            if visible(e) and (e.get_attribute("value") or "").strip() != USUARIO:
+            if visible(e) and (e.get_attribute("value") or "").strip() != usuario:
                 e.clear()
-                e.send_keys(USUARIO)
+                e.send_keys(usuario)
         clave_el.clear()
-        clave_el.send_keys(CLAVE)
+        clave_el.send_keys(clave)
         time.sleep(0.5)
         if not clic_boton(driver, ["iniciar", "ingresar", "entrar", "sign in", "log in", "login"]):
             clave_el.send_keys(Keys.ENTER)
@@ -249,7 +253,7 @@ def asegurar_sesion(driver, url):
             driver.save_screenshot(str(DIR_CAPTURA / "error_login_ypf.png"))
             try:
                 ins = [f"{e.get_attribute('type')}:{e.get_attribute('name') or e.get_attribute('id')}" for e in driver.find_elements(By.CSS_SELECTOR, "input") if visible(e)]
-                txt = driver.find_element(By.TAG_NAME, "body").text.replace(USUARIO, "<usuario>")[:400].replace("\n", " / ")
+                txt = driver.find_element(By.TAG_NAME, "body").text.replace(usuario, "<usuario>")[:400].replace("\n", " / ")
                 log(f"  login no terminó en {re.sub(r'[?#].*', '', driver.current_url)} · campos: {ins} · texto: {txt}")
             except Exception:
                 pass
@@ -1002,38 +1006,14 @@ def diagnostico_reportes(driver):
     except Exception as e:
         log(f"DIAG endpoints: falló {e}")
         eps = []
-    for nombre in ("Reporte de Alertas", "Alertas", "Eventos", "Comportamiento del conductor", "Consumo de Combustible", "Reporte de Paradas"):
-        try:
-            driver.get_log("performance")
-            el = next((e for e in driver.find_elements(By.XPATH, f"//*[normalize-space(text())='{nombre}']") if visible(e)), None)
-            if not el:
-                log(f"DIAG menú {nombre}: no visible"); continue
-            driver.execute_script("arguments[0].click();", el); time.sleep(4)
-            for b in driver.find_elements(By.CSS_SELECTOR, "button, input[type=button], input[type=submit], a"):
-                t = (b.text or b.get_attribute("value") or "").strip().lower()
-                if visible(b) and t in ("generar", "buscar", "consultar", "aceptar", "generar reporte", "ver reporte", "ejecutar"):
-                    driver.execute_script("arguments[0].click();", b); time.sleep(8); break
-            pedidos = []
-            for ent in driver.get_log("performance"):
-                m = json.loads(ent["message"])["message"]
-                if m.get("method") == "Network.requestWillBeSent":
-                    rq = m["params"]["request"]; u = rq["url"]
-                    if not re.search(r"\.(js|css|png|svg|jpg|woff2?|gif)(\?|$)|google|tile|osm", u):
-                        pedidos.append(rq["method"] + " " + re.sub(r"^https?://", "", u)[:160] + (" BODY " + rq.get("postData", "")[:200] if rq.get("postData") else ""))
-            txt = driver.find_element(By.TAG_NAME, "body").text
-            txt = re.sub(r"\s+", " ", txt)[:900]
-            log(f"DIAG menú {nombre}: pedidos: {' || '.join(dict.fromkeys(pedidos))}")
-            log(f"DIAG menú {nombre}: texto: {txt}")
-            driver.get(URL_REPORTES); time.sleep(6)
-        except Exception as e:
-            log(f"DIAG menú {nombre}: falló {str(e)[:150]}")
-    return
     ayer = date.today() - timedelta(days=1)
     guess = ["events", "event", "alarms", "alarm", "overspeed", "overspeeds", "speeding", "potholes", "pothole", "bumps", "road-events", "notifications", "idle", "stops"]
-    probar = ["devices/drivingscore-start"] + [e if e.startswith("devices/") else "devices/" + e.split("/")[-1] for e in eps if e.endswith("-start")] + [f"devices/{g}-start" for g in guess]
+    probar = ["devices/driverbehavior-start", "devices/fuelconsumption-start", "devices/alerts-start", "devices/alert-start"]
     for ep in dict.fromkeys(probar):
         try:
             filas = pedir_reporte(driver, ep, ayer - timedelta(days=2), ayer)
+            if isinstance(filas, dict):
+                log(f"DIAG {ep}: devuelve objeto con claves {list(filas)[:30]}")
             claves = sorted({k for f in filas[:50] for k in f})
             numer = {}
             for f in filas:
@@ -1047,9 +1027,12 @@ def diagnostico_reportes(driver):
                 if ej:
                     log(f"DIAG {ep} {k}: {json.dumps(ej, ensure_ascii=False)[:1500]}")
             for k in claves:
-                ej = next((f[k] for f in filas if isinstance(f.get(k), str) and f.get(k)), None)
-                if ej and not re.search(r'name|driver|plate|alias|address|direc|conductor', k, re.I):
-                    log(f"DIAG {ep} ej {k}: {str(ej)[:80]}")
+                vals = list(dict.fromkeys(str(f[k])[:60] for f in filas if isinstance(f.get(k), (str, list, dict)) and f.get(k)))
+                if vals and not re.search(r'name|driver|plate|alias|address|direc|conductor|lat|lon|imei', k, re.I):
+                    log(f"DIAG {ep} valores {k} ({len(vals)}): {' | '.join(vals[:25])}")
+            if filas:
+                ej = {k: v for k, v in filas[0].items() if not re.search(r'name|driver|conductor|address|direc|lat|lon', k, re.I)}
+                log(f"DIAG {ep} fila ejemplo: {json.dumps(ej, ensure_ascii=False, default=str)[:1500]}")
         except Exception as e:
             log(f"DIAG {ep}: falló {str(e)[:150]}")
 
@@ -1100,7 +1083,9 @@ def actualizar_reportes(driver):
     # 2) Perfil de conducción: día por día (hoy y ayer siempre; el resto solo si falta)
     con_manejo = {k.split("|")[0] for k in man}
     faltan = [hoy - timedelta(days=i) for i in range(DIAS_HISTORICO)]
-    faltan = [d for d in faltan if d >= hoy - timedelta(days=1) or d.isoformat() not in con_manejo]
+    # se vuelven a pedir los días guardados con la versión vieja (sin TotalEventos)
+    viejos = {k.split("|")[0] for k, v in man.items() if v.get("Patente") != "-" and v.get("v") != 2}
+    faltan = [d for d in faltan if d >= hoy - timedelta(days=1) or d.isoformat() not in con_manejo or d.isoformat() in viejos]
     for d in faltan[:MAX_DIAS_MANEJO_POR_VUELTA]:
         for f in pedir_reporte(driver, "devices/drivingscore-start", d, d):
             pat = (f.get("plate") or f.get("device_plate") or "").strip().upper()
@@ -1111,8 +1096,13 @@ def actualizar_reportes(driver):
                 "Puntaje": f.get("score"), "KmManejo": f.get("distance"),
                 "AceleracionesBruscas": f.get("harsh_acceleration"), "FrenadasBruscas": f.get("sudden_braking"),
                 "ExcesosVelocidad": (f.get("over_speed") or 0) + (f.get("overspeeds_by_segment") or 0),
-                "GirosBruscos": (f.get("harsh_turn") or 0) + (f.get("harsh_braking_over_turn") or 0),
+                # harsh_turn es lo mismo que harsh_braking_over_turn (frenada en curva): se cuenta una vez, como YPF
+                "GirosBruscos": f.get("harsh_turn") or 0,
                 "Eventos100km": f.get("events_100_km"), "TiempoExceso": f.get("segment_over_speed_time"),
+                "TotalEventos": f.get("total_events"), "Viajes": f.get("trips"), "VelPromedio": f.get("average_speed"),
+                "AcelRecta": f.get("harsh_acceleration_over_straightway"), "AcelCurva": f.get("harsh_acceleration_over_turn"),
+                "FrenadaRecta": f.get("harsh_braking_over_straightway"), "FrenadaCurva": f.get("harsh_braking_over_turn"),
+                "v": 2,
             }
         if not any(k.startswith(d.isoformat() + "|") for k in man):
             man[f"{d.isoformat()}|-"] = {"Fecha": f"{d:%d/%m/%Y}", "Patente": "-"}   # día sin datos: no se vuelve a pedir
