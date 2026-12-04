@@ -1287,15 +1287,18 @@ def leer_alertas(driver):
     """Lee las alertas de la pantalla Monitor (tipo, vehículo, hora, velocidad) y las suma al historial."""
     driver.get_log("performance")
     driver.get(URL_MONITOR)
-    time.sleep(15)
+    asegurar_sesion(driver, URL_MONITOR)
     base, headers = None, {}
-    for ent in driver.get_log("performance"):
-        m = json.loads(ent["message"])["message"]
-        if m.get("method") == "Network.requestWillBeSent":
-            rq = m["params"]["request"]
-            if "monitor-unit-alerts-with-alias" in rq["url"] and rq.get("method", "GET") == "GET":
-                base = rq["url"]
-                headers = {k: v for k, v in rq.get("headers", {}).items() if k.lower() in ("authorization", "accept", "x-requested-with") or k.lower().startswith("x-")}
+    t0 = time.time()
+    while not base and time.time() - t0 < 45:      # la pantalla tarda en pedir las alertas
+        time.sleep(3)
+        for ent in driver.get_log("performance"):
+            m = json.loads(ent["message"])["message"]
+            if m.get("method") == "Network.requestWillBeSent":
+                rq = m["params"]["request"]
+                if "monitor-unit-alerts-with-alias" in rq["url"] and rq.get("method", "GET") == "GET":
+                    base = rq["url"]
+                    headers = {k: v for k, v in rq.get("headers", {}).items() if k.lower() in ("authorization", "accept", "x-requested-with") or k.lower().startswith("x-")}
     if not base:
         raise RuntimeError("la pantalla Monitor no pidió las alertas")
     driver.set_script_timeout(180)
