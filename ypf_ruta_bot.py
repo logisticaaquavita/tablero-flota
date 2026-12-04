@@ -246,6 +246,12 @@ def asegurar_sesion(driver, url):
             WebDriverWait(driver, 40).until(lambda d: "id.ypf.com" not in d.current_url and "ssoaut.ypf.com" not in d.current_url and not hay_formulario_login(d))
         except TimeoutException:
             driver.save_screenshot(str(DIR_CAPTURA / "error_login_ypf.png"))
+            try:
+                ins = [f"{e.get_attribute('type')}:{e.get_attribute('name') or e.get_attribute('id')}" for e in driver.find_elements(By.CSS_SELECTOR, "input") if visible(e)]
+                txt = driver.find_element(By.TAG_NAME, "body").text.replace(USUARIO, "<usuario>")[:400].replace("\n", " / ")
+                log(f"  login no terminó en {re.sub(r'[?#].*', '', driver.current_url)} · campos: {ins} · texto: {txt}")
+            except Exception:
+                pass
             raise RuntimeError("El login de YPF no terminó (¿clave incorrecta o pide un código?). "
                                "Mirá captura/error_login_ypf.png")
         log("Sesión iniciada")
@@ -976,7 +982,10 @@ const cb = arguments[arguments.length-1];
   const enc = new Set();
   const txts = [document.documentElement.innerHTML];
   for (const u of urls) { try { txts.push(await fetch(u).then(r => r.text())); } catch (e) {} }
-  for (const t of txts) for (const m of t.matchAll(/["'`](devices\/[A-Za-z0-9_\-\/]+)["'`]/g)) enc.add(m[1]);
+  for (const e of performance.getEntriesByType('resource')) if (/\.js(\?|$)/.test(e.name) && !urls.includes(e.name)) { try { txts.push(await fetch(e.name).then(r => r.text())); } catch (x) {} }
+  for (const t of txts) for (const m of t.matchAll(/[A-Za-z0-9_\/]*[a-z0-9]-start\b/g)) enc.add(m[0]);
+  const menu = [...document.querySelectorAll('a, li, button, [data-report], option')].map(e => (e.innerText || '').trim()).filter(t => t && t.length < 50);
+  enc.add('MENU: ' + [...new Set(menu)].slice(0, 120).join(' | '));
   cb([...enc].sort());
 })();
 """
@@ -993,7 +1002,8 @@ def diagnostico_reportes(driver):
         log(f"DIAG endpoints: falló {e}")
         eps = []
     ayer = date.today() - timedelta(days=1)
-    probar = ["devices/drivingscore-start", "devices/distance-start"] + [e for e in eps if e.endswith("-start")]
+    guess = ["events", "event", "alarms", "alarm", "overspeed", "overspeeds", "speeding", "potholes", "pothole", "bumps", "road-events", "notifications", "idle", "stops"]
+    probar = ["devices/drivingscore-start"] + [e if e.startswith("devices/") else "devices/" + e.split("/")[-1] for e in eps if e.endswith("-start")] + [f"devices/{g}-start" for g in guess]
     for ep in dict.fromkeys(probar):
         try:
             filas = pedir_reporte(driver, ep, ayer - timedelta(days=2), ayer)
@@ -1005,6 +1015,10 @@ def diagnostico_reportes(driver):
                         numer[k] = numer.get(k, 0) + v
             log(f"DIAG {ep}: {len(filas)} filas · campos: {', '.join(claves)}")
             log(f"DIAG {ep} sumas: " + ", ".join(f"{k}={round(v, 1)}" for k, v in sorted(numer.items()) if not re.search(r'lat|lon|odom|id$|_id|time$|date', k, re.I)))
+            for k in ("levels", "tags"):
+                ej = next((f[k] for f in filas if f.get(k)), None)
+                if ej:
+                    log(f"DIAG {ep} {k}: {json.dumps(ej, ensure_ascii=False)[:1500]}")
             for k in claves:
                 ej = next((f[k] for f in filas if isinstance(f.get(k), str) and f.get(k)), None)
                 if ej and not re.search(r'name|driver|plate|alias|address|direc|conductor', k, re.I):
