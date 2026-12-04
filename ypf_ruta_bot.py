@@ -1006,35 +1006,41 @@ def diagnostico_reportes(driver):
     except Exception as e:
         log(f"DIAG endpoints: falló {e}")
         eps = []
-    ayer = date.today() - timedelta(days=1)
-    guess = ["events", "event", "alarms", "alarm", "overspeed", "overspeeds", "speeding", "potholes", "pothole", "bumps", "road-events", "notifications", "idle", "stops"]
-    probar = ["devices/driverbehavior-start", "devices/fuelconsumption-start", "devices/alerts-start", "devices/alert-start"]
-    for ep in dict.fromkeys(probar):
+    diag_analitica(driver)
+
+
+def diag_analitica(driver):
+    base = "https://www.analiticaruta.com/Dashboard/Index?view=FleetUse"
+    try:
+        driver.get(base); time.sleep(4); asegurar_sesion(driver, base); time.sleep(12)
+        log(f"DIAG analítica: página {re.sub(r'[?#].*', '', driver.current_url)}")
+        vistas = []
+        for a in driver.find_elements(By.CSS_SELECTOR, "a[href]"):
+            h = a.get_attribute("href") or ""
+            if "analiticaruta" in h and "logout" not in h.lower() and h not in vistas:
+                vistas.append(h)
+        menu = [t for t in dict.fromkeys((e.text or "").strip() for e in driver.find_elements(By.CSS_SELECTOR, "a, li, button")) if t and len(t) < 40]
+        log("DIAG analítica links: " + " ".join(re.sub(r"^https?://[^/]+", "", v) for v in vistas[:40]))
+        log("DIAG analítica menú: " + " | ".join(menu[:80]))
+    except Exception as e:
+        log(f"DIAG analítica: falló {str(e)[:200]}"); return
+    for v in [x for x in vistas if "view=" in x][:12]:
         try:
-            filas = pedir_reporte(driver, ep, ayer - timedelta(days=2), ayer)
-            if isinstance(filas, dict):
-                log(f"DIAG {ep}: devuelve objeto con claves {list(filas)[:30]}")
-            claves = sorted({k for f in filas[:50] for k in f})
-            numer = {}
-            for f in filas:
-                for k, v in f.items():
-                    if isinstance(v, (int, float)) and not isinstance(v, bool):
-                        numer[k] = numer.get(k, 0) + v
-            log(f"DIAG {ep}: {len(filas)} filas · campos: {', '.join(claves)}")
-            log(f"DIAG {ep} sumas: " + ", ".join(f"{k}={round(v, 1)}" for k, v in sorted(numer.items()) if not re.search(r'lat|lon|odom|id$|_id|time$|date', k, re.I)))
-            for k in ("levels", "tags"):
-                ej = next((f[k] for f in filas if f.get(k)), None)
-                if ej:
-                    log(f"DIAG {ep} {k}: {json.dumps(ej, ensure_ascii=False)[:1500]}")
-            for k in claves:
-                vals = list(dict.fromkeys(str(f[k])[:60] for f in filas if isinstance(f.get(k), (str, list, dict)) and f.get(k)))
-                if vals and not re.search(r'name|driver|plate|alias|address|direc|conductor|lat|lon|imei', k, re.I):
-                    log(f"DIAG {ep} valores {k} ({len(vals)}): {' | '.join(vals[:25])}")
-            if filas:
-                ej = {k: v for k, v in filas[0].items() if not re.search(r'name|driver|conductor|address|direc|lat|lon', k, re.I)}
-                log(f"DIAG {ep} fila ejemplo: {json.dumps(ej, ensure_ascii=False, default=str)[:1500]}")
+            driver.get_log("performance"); driver.get(v); time.sleep(15)
+            for u, cuerpo in respuestas_json(driver):
+                for ruta, filas in listas_de_registros(cuerpo):
+                    pl = [aplanar(f) for f in filas]
+                    claves = sorted({k for f in pl[:30] for k in f})
+                    log(f"DIAG {nombre_vista(v)} · {nombre_fuente(u, ruta)[:80]}: {len(pl)} filas · {', '.join(claves)[:900]}")
+                    for k in claves:
+                        if re.search(r"event|tipo|type|desc|categ|nombre|name|rango|range|label|serie", k, re.I) and not re.search(r"driver|conductor|plate|patente", k, re.I):
+                            vals = list(dict.fromkeys(str(f.get(k))[:40] for f in pl if f.get(k) not in (None, "")))
+                            if vals:
+                                log(f"DIAG   valores {k}: {' | '.join(vals[:30])}")
+            txt = re.sub(r"\s+", " ", driver.find_element(By.TAG_NAME, "body").text)[:700]
+            log(f"DIAG {nombre_vista(v)} texto: {txt}")
         except Exception as e:
-            log(f"DIAG {ep}: falló {str(e)[:150]}")
+            log(f"DIAG {v}: falló {str(e)[:150]}")
 
 
 def actualizar_reportes(driver):
