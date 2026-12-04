@@ -1259,13 +1259,15 @@ ARCHIVO_ALERTAS = DIR_CAPTURA / "alertas.json"
 DIAS_ALERTAS = 90
 
 JS_ALERTAS = r"""
-const [base, headers, cb] = arguments;
+const [base, headers, metodo, cuerpo, cb] = arguments;
 (async () => {
   try {
     let items = [], total = null, pagina = 0;
     while (pagina < 60) {
       const u = base.replace(/page=\d+/, 'page=' + pagina).replace(/pageSize=\d+/, 'pageSize=100');
-      const resp = await fetch(u, {headers});
+      let body = cuerpo || undefined;
+      if (body) { try { const j = JSON.parse(body); for (const k of Object.keys(j)) { if (/^page$/i.test(k)) j[k] = pagina; if (/pagesize/i.test(k)) j[k] = 100; } body = JSON.stringify(j); } catch (e) {} }
+      const resp = await fetch(u, {method: metodo || 'GET', headers, body});
       const txt = await resp.text();
       let r = null; try { r = JSON.parse(txt); } catch (e) {}
       if (!r || !r.value) return cb({error: 'HTTP ' + resp.status + ' · claves: ' + (r ? Object.keys(r).join(',') : 'no es JSON') + ' · error: ' + String(JSON.stringify(r && r.error)).slice(0, 200) + ' · estado: ' + String(JSON.stringify(r && r.requestStatus)).slice(0, 100)});
@@ -1291,7 +1293,7 @@ def leer_alertas(driver):
     driver.get_log("performance")
     driver.get(URL_MONITOR)
     asegurar_sesion(driver, URL_MONITOR)
-    base, headers, vistos = None, {}, []
+    base, headers, vistos, metodo, cuerpo = None, {}, [], "GET", None
     t0 = time.time()
     while not base and time.time() - t0 < 50:      # la pantalla tarda en pedir las alertas
         time.sleep(3)
@@ -1302,16 +1304,15 @@ def leer_alertas(driver):
                 rq = m["params"].get("request") or m["params"].get("response") or {}
                 u = rq.get("url", "")
                 vistos.append(re.sub(r"\?.*", "", re.sub(r"^https?://", "", u))[:80])
-                if "alerts-with-alias" in u or ("unit-alerts" in u and not base):
-                    base = u
-                    h = rq.get("headers", {}) if met == "Network.requestWillBeSent" else rq.get("requestHeaders", {})
-                    headers.update({k: v for k, v in (h or {}).items() if k.lower() in ("authorization", "accept") or k.lower().startswith("x-")})
+                if "alerts-with-alias" in u and met == "Network.requestWillBeSent" and rq.get("method") != "OPTIONS":
+                    base, metodo, cuerpo = u, rq.get("method", "GET"), rq.get("postData")
+                    headers.update({k: v for k, v in (rq.get("headers") or {}).items() if k.lower() in ("authorization", "accept", "content-type") or k.lower().startswith("x-")})
     if not base:
         log("  Alertas: pedidos vistos: " + " | ".join(list(dict.fromkeys(v for v in vistos if not re.search(r"\.(js|css|png|svg|html|woff2?|mp3)$", v)))[:30]))
         raise RuntimeError("la pantalla Monitor no pidió las alertas")
-    log(f"  Alertas: pedido encontrado ({re.sub(r'[?].*', '', base)}) · encabezados: {sorted(headers)}")
+    log(f"  Alertas: pedido encontrado ({metodo} {re.sub(r'[?].*', '', base)}) · encabezados: {sorted(headers)} · cuerpo: {sorted(json.loads(cuerpo)) if cuerpo and cuerpo.startswith('{') else bool(cuerpo)}")
     driver.set_script_timeout(180)
-    r = driver.execute_async_script(JS_ALERTAS, base, headers)
+    r = driver.execute_async_script(JS_ALERTAS, base, headers, metodo, cuerpo)
     if not r or r.get("error"):
         raise RuntimeError(f"alertas: {r.get('error') if r else 'sin respuesta'}")
     hist = _leer_json(ARCHIVO_ALERTAS, {})
