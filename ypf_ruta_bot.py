@@ -235,7 +235,8 @@ def asegurar_sesion(driver, url):
 
     # Paso 2: contraseña (en YPF en Ruta la pantalla trae email y contraseña juntos y el botón dice "Continuar")
     if hay_formulario_login(driver):
-        for intento in (1, 2):
+        # en YPF en Ruta un solo intento: muchos intentos fallidos pueden bloquear la cuenta
+        for intento in ((1,) if "everilion" in url else (1, 2)):
             log(f"Login YPF paso 2: contraseña (intento {intento})")
             clave_el = next(e for e in driver.find_elements(By.CSS_SELECTOR, "input[type=password]") if visible(e))
             for e in driver.find_elements(By.CSS_SELECTOR, "input[type=email], input[type=text], input:not([type])"):
@@ -270,7 +271,7 @@ def asegurar_sesion(driver, url):
                     log(f"  login no terminó en {re.sub(r'[?#].*', '', driver.current_url)} · formularios: {forms} · texto: {txt}")
                 except Exception:
                     pass
-                if intento == 2 or not hay_formulario_login(driver):
+                if intento == 2 or "everilion" in url or not hay_formulario_login(driver):
                     raise RuntimeError("El login de YPF no terminó: YPF respondió usuario o contraseña incorrectos")
         log("Sesión iniciada")
         driver.get_log("performance")
@@ -1366,8 +1367,16 @@ def capturar_extras(driver, url_vivo):
     tarjetas = _leer_json(ARCHIVO_TARJETAS, {"fecha": "", "filas": []})
     extras = {}
     t0 = time.time()
+    # Si YPF en Ruta rechazó el login, se reintenta recién después de 1 hora (para no bloquear la cuenta)
+    est = _leer_json(ARCHIVO_CONSULTAS, {}).get("cargas", {})
+    pausa = (not est.get("ok", True) and "incorrect" in est.get("detalle", "")
+             and (datetime.now() - datetime.fromisoformat(est["intento"])).total_seconds() < 3600)
+    login_ruta_fallo = False
     for url in urls:
         u = url.lower()
+        if "everilion" in u and (pausa or login_ruta_fallo):
+            log(f"  {nombre_vista(url)}: en pausa (YPF rechazó el login hace menos de 1 hora)")
+            continue
         try:
             if "authservices/signin" in u:
                 # solo inicia sesión si hace falta
@@ -1409,6 +1418,8 @@ def capturar_extras(driver, url_vivo):
                 extras.update(nuevas)
         except Exception as e:
             log(f"  {nombre_vista(url)}: FALLÓ ({str(e).splitlines()[0][:120]})")
+            if "incorrect" in str(e):
+                login_ruta_fallo = True
             if "/suministro" in u:
                 marcar("cargas", False, str(e).splitlines()[0][:150])
             elif "/tarjeta" in u:
