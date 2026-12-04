@@ -235,7 +235,8 @@ def asegurar_sesion(driver, url):
         clave_el = next(e for e in driver.find_elements(By.CSS_SELECTOR, "input[type=password]") if visible(e))
         # si el formulario también muestra el usuario vacío, lo completa
         for e in driver.find_elements(By.CSS_SELECTOR, "input[type=email], input[type=text]"):
-            if visible(e) and not e.get_attribute("value"):
+            if visible(e) and (e.get_attribute("value") or "").strip() != USUARIO:
+                e.clear()
                 e.send_keys(USUARIO)
         clave_el.clear()
         clave_el.send_keys(CLAVE)
@@ -1001,6 +1002,32 @@ def diagnostico_reportes(driver):
     except Exception as e:
         log(f"DIAG endpoints: falló {e}")
         eps = []
+    for nombre in ("Reporte de Alertas", "Alertas", "Eventos", "Comportamiento del conductor", "Consumo de Combustible", "Reporte de Paradas"):
+        try:
+            driver.get_log("performance")
+            el = next((e for e in driver.find_elements(By.XPATH, f"//*[normalize-space(text())='{nombre}']") if visible(e)), None)
+            if not el:
+                log(f"DIAG menú {nombre}: no visible"); continue
+            driver.execute_script("arguments[0].click();", el); time.sleep(4)
+            for b in driver.find_elements(By.CSS_SELECTOR, "button, input[type=button], input[type=submit], a"):
+                t = (b.text or b.get_attribute("value") or "").strip().lower()
+                if visible(b) and t in ("generar", "buscar", "consultar", "aceptar", "generar reporte", "ver reporte", "ejecutar"):
+                    driver.execute_script("arguments[0].click();", b); time.sleep(8); break
+            pedidos = []
+            for ent in driver.get_log("performance"):
+                m = json.loads(ent["message"])["message"]
+                if m.get("method") == "Network.requestWillBeSent":
+                    rq = m["params"]["request"]; u = rq["url"]
+                    if not re.search(r"\.(js|css|png|svg|jpg|woff2?|gif)(\?|$)|google|tile|osm", u):
+                        pedidos.append(rq["method"] + " " + re.sub(r"^https?://", "", u)[:160] + (" BODY " + rq.get("postData", "")[:200] if rq.get("postData") else ""))
+            txt = driver.find_element(By.TAG_NAME, "body").text
+            txt = re.sub(r"\s+", " ", txt)[:900]
+            log(f"DIAG menú {nombre}: pedidos: {' || '.join(dict.fromkeys(pedidos))}")
+            log(f"DIAG menú {nombre}: texto: {txt}")
+            driver.get(URL_REPORTES); time.sleep(6)
+        except Exception as e:
+            log(f"DIAG menú {nombre}: falló {str(e)[:150]}")
+    return
     ayer = date.today() - timedelta(days=1)
     guess = ["events", "event", "alarms", "alarm", "overspeed", "overspeeds", "speeding", "potholes", "pothole", "bumps", "road-events", "notifications", "idle", "stops"]
     probar = ["devices/drivingscore-start"] + [e if e.startswith("devices/") else "devices/" + e.split("/")[-1] for e in eps if e.endswith("-start")] + [f"devices/{g}-start" for g in guess]
