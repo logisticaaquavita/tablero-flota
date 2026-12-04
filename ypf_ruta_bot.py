@@ -195,7 +195,8 @@ def asegurar_sesion(driver, url):
     """Si la página pide login, lo resuelve: botón 'Sign in' -> email -> Continuar -> contraseña."""
     # El portal YPF en Ruta (everilion) no acepta el usuario en su propio login:
     # hay que entrar por el login unificado de YPF (ssoaut.ypf.com).
-    if "everilion.com" in driver.current_url and "Account/Login" in driver.current_url:
+    log(f"  página: {re.sub(r'[?#].*', '', driver.current_url)}")
+    if "everilion.com" in driver.current_url and ("account/" in driver.current_url.lower() or hay_formulario_login(driver)):
         log("YPF en Ruta: entrando por el login unificado de YPF...")
         driver.get(SSO_YPF_EN_RUTA)
         time.sleep(4)
@@ -968,6 +969,50 @@ def pedir_reporte(driver, endpoint, desde, hasta):
     return r["filas"]
 
 
+JS_ENDPOINTS = r"""
+const cb = arguments[arguments.length-1];
+(async () => {
+  const urls = [...document.scripts].map(s => s.src).filter(Boolean);
+  const enc = new Set();
+  const txts = [document.documentElement.innerHTML];
+  for (const u of urls) { try { txts.push(await fetch(u).then(r => r.text())); } catch (e) {} }
+  for (const t of txts) for (const m of t.matchAll(/["'`](devices\/[A-Za-z0-9_\-\/]+)["'`]/g)) enc.add(m[1]);
+  cb([...enc].sort());
+})();
+"""
+
+
+def diagnostico_reportes(driver):
+    """Escribe en el registro los tipos de reporte y los NOMBRES de los campos (sin valores)."""
+    from datetime import date, timedelta
+    try:
+        driver.set_script_timeout(120)
+        eps = driver.execute_async_script(JS_ENDPOINTS) or []
+        log("DIAG endpoints: " + " ".join(eps))
+    except Exception as e:
+        log(f"DIAG endpoints: falló {e}")
+        eps = []
+    ayer = date.today() - timedelta(days=1)
+    probar = ["devices/drivingscore-start", "devices/distance-start"] + [e for e in eps if e.endswith("-start")]
+    for ep in dict.fromkeys(probar):
+        try:
+            filas = pedir_reporte(driver, ep, ayer - timedelta(days=2), ayer)
+            claves = sorted({k for f in filas[:50] for k in f})
+            numer = {}
+            for f in filas:
+                for k, v in f.items():
+                    if isinstance(v, (int, float)) and not isinstance(v, bool):
+                        numer[k] = numer.get(k, 0) + v
+            log(f"DIAG {ep}: {len(filas)} filas · campos: {', '.join(claves)}")
+            log(f"DIAG {ep} sumas: " + ", ".join(f"{k}={round(v, 1)}" for k, v in sorted(numer.items()) if not re.search(r'lat|lon|odom|id$|_id|time$|date', k, re.I)))
+            for k in claves:
+                ej = next((f[k] for f in filas if isinstance(f.get(k), str) and f.get(k)), None)
+                if ej and not re.search(r'name|driver|plate|alias|address|direc|conductor', k, re.I):
+                    log(f"DIAG {ep} ej {k}: {str(ej)[:80]}")
+        except Exception as e:
+            log(f"DIAG {ep}: falló {str(e)[:150]}")
+
+
 def actualizar_reportes(driver):
     """Baja del Centro de Monitoreo los reportes de Distancia recorrida (km, motor, ralentí por día)
     y Perfil de conducción por vehículo (aceleraciones, frenadas, excesos por día)."""
@@ -982,6 +1027,8 @@ def actualizar_reportes(driver):
         if driver.execute_script("return !!(window.__lbs && __lbs.apiHistory && __lbs.getContext && __lbs.getContext().apiHistoryTokenResponse)"):
             break
     t0 = time.time()
+    if os.getenv("DIAGNOSTICO_REPORTES"):
+        diagnostico_reportes(driver)
     # 1) Distancia: si no hay historial, 90 días; si hay, desde ayer
     dias_guardados = {k.split("|")[0] for k in dist}
     desde = hoy - timedelta(days=DIAS_HISTORICO - 1) if not dias_guardados else hoy - timedelta(days=1)
