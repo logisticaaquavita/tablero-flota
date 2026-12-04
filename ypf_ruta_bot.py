@@ -233,32 +233,45 @@ def asegurar_sesion(driver, url):
             driver.save_screenshot(str(DIR_CAPTURA / "error_login_ypf.png"))
             raise RuntimeError("Después del email no apareció la contraseña. Mirá captura/error_login_ypf.png")
 
-    # Paso 2: contraseña
+    # Paso 2: contraseña (en YPF en Ruta la pantalla trae email y contraseña juntos y el botón dice "Continuar")
     if hay_formulario_login(driver):
-        log("Login YPF paso 2: contraseña")
-        clave_el = next(e for e in driver.find_elements(By.CSS_SELECTOR, "input[type=password]") if visible(e))
-        # si el formulario también muestra el usuario vacío, lo completa
-        for e in driver.find_elements(By.CSS_SELECTOR, "input[type=email], input[type=text]"):
-            if visible(e) and (e.get_attribute("value") or "").strip() != usuario:
-                e.clear()
-                e.send_keys(usuario)
-        clave_el.clear()
-        clave_el.send_keys(clave)
-        time.sleep(0.5)
-        if not clic_boton(driver, ["iniciar", "ingresar", "entrar", "sign in", "log in", "login"]):
-            clave_el.send_keys(Keys.ENTER)
-        try:
-            WebDriverWait(driver, 40).until(lambda d: "id.ypf.com" not in d.current_url and "ssoaut.ypf.com" not in d.current_url and not hay_formulario_login(d))
-        except TimeoutException:
-            driver.save_screenshot(str(DIR_CAPTURA / "error_login_ypf.png"))
+        for intento in (1, 2):
+            log(f"Login YPF paso 2: contraseña (intento {intento})")
+            clave_el = next(e for e in driver.find_elements(By.CSS_SELECTOR, "input[type=password]") if visible(e))
+            for e in driver.find_elements(By.CSS_SELECTOR, "input[type=email], input[type=text], input:not([type])"):
+                if visible(e) and (e.get_attribute("value") or "").strip() != usuario:
+                    e.clear()
+                    e.send_keys(usuario)
+            clave_el.clear()
+            if intento == 1:
+                clave_el.send_keys(clave)
+            else:   # segundo intento: tecla por tecla, como una persona
+                clave_el.click()
+                for ch in clave:
+                    clave_el.send_keys(ch); time.sleep(0.05)
+            time.sleep(0.8)
+            ok_valores = driver.execute_script(
+                "const p=[...document.querySelectorAll('input[type=password]')].find(e=>e.offsetParent);"
+                "const u=[...document.querySelectorAll('input[type=email],input[type=text],input:not([type])')].filter(e=>e.offsetParent);"
+                "return [p ? p.value.length : -1, u.map(e=>e.value===arguments[0])];", usuario)
+            log(f"  largo de la clave tipeada: {ok_valores[0]} de {len(clave)} · usuario correcto: {ok_valores[1]}")
+            if not clic_boton(driver, ["continuar", "iniciar", "ingresar", "entrar", "sign in", "log in", "login", "acceder"]):
+                clave_el.send_keys(Keys.ENTER)
             try:
-                ins = [f"{e.get_attribute('type')}:{e.get_attribute('name') or e.get_attribute('id')}" for e in driver.find_elements(By.CSS_SELECTOR, "input") if visible(e)]
-                txt = driver.find_element(By.TAG_NAME, "body").text.replace(usuario, "<usuario>")[:400].replace("\n", " / ")
-                log(f"  login no terminó en {re.sub(r'[?#].*', '', driver.current_url)} · campos: {ins} · texto: {txt}")
-            except Exception:
-                pass
-            raise RuntimeError("El login de YPF no terminó (¿clave incorrecta o pide un código?). "
-                               "Mirá captura/error_login_ypf.png")
+                WebDriverWait(driver, 30).until(lambda d: "id.ypf.com" not in d.current_url and "ssoaut.ypf.com" not in d.current_url and not hay_formulario_login(d))
+                break
+            except TimeoutException:
+                driver.save_screenshot(str(DIR_CAPTURA / "error_login_ypf.png"))
+                try:
+                    forms = driver.execute_script(
+                        "return [...document.forms].map(f=>({accion:(f.action||'').replace(/[?#].*/,''),"
+                        "campos:[...f.elements].map(e=>(e.type||e.tagName)+':'+(e.name||e.id)+(e.offsetParent?'':'(oculto)'))}))")
+                    txt = driver.find_element(By.TAG_NAME, "body").text.replace(usuario, "<usuario>")[:300].replace("\n", " / ")
+                    log(f"  login no terminó en {re.sub(r'[?#].*', '', driver.current_url)} · formularios: {forms} · texto: {txt}")
+                except Exception:
+                    pass
+                if intento == 2 or not hay_formulario_login(driver):
+                    raise RuntimeError("El login de YPF no terminó: YPF respondió usuario o contraseña incorrectos")
         log("Sesión iniciada")
         driver.get_log("performance")
         driver.get(url)
@@ -840,6 +853,7 @@ def escribir_datos(vivo, recorridos, extras=None, filas_hist=None):
         "intervalo_min": max(MUESTREO_SEG / 60, 1),
         "vel_limite": VEL_LIMITE,
         "vivo": vivo,
+        "consultas": estado_consultas(),
         "fuentes": fuentes,
     }
     tmp = ARCHIVO_DATOS.with_suffix(".tmp")
@@ -866,6 +880,38 @@ ESPERA_YPF_SEG = int(os.getenv("ESPERA_YPF_SEG", "6"))
 ARCHIVO_CONSUMOS = DIR_CAPTURA / "consumos_historial.json"
 ARCHIVO_TARJETAS = DIR_CAPTURA / "tarjetas.json"
 HORAS_TARJETAS = 12          # las tarjetas cambian poco: se releen 2 veces por día
+
+
+# ------------------------------------------- estado de cada consulta (semáforo del tablero)
+ARCHIVO_CONSULTAS = DIR_CAPTURA / "estado_consultas.json"
+CONSULTAS = [  # clave, nombre que ve el usuario, cada cuántas horas como máximo debería haberse leído bien
+    ("vivo", "Centro de Monitoreo · posición y estado en vivo", 1),
+    ("distancia", "Centro de Monitoreo · reporte Distancia recorrida (km, motor, ralentí)", 2),
+    ("manejo", "Centro de Monitoreo · Perfil de conducción (excesos, frenadas, aceleraciones, giros)", 2),
+    ("planilla", "Planilla de Salidas Diarias (chofer y reparto de cada móvil)", 24),
+    ("cargas", "YPF en Ruta · Suministro (cargas de combustible: litros y $)", 2),
+    ("tarjetas", "YPF en Ruta · Tarjetas (patente de cada tarjeta)", 26),
+]
+
+
+def marcar(clave, ok, detalle=""):
+    """Guarda el resultado de una consulta: si salió bien, cuándo fue la última vez bien y por qué falló."""
+    est = _leer_json(ARCHIVO_CONSULTAS, {})
+    ahora = datetime.now().isoformat(timespec="seconds")
+    e = est.get(clave, {})
+    e.update({"intento": ahora, "ok": bool(ok), "detalle": str(detalle)[:220]})
+    if ok:
+        e["ultimo_ok"] = ahora
+    est[clave] = e
+    try:
+        ARCHIVO_CONSULTAS.write_text(json.dumps(est, ensure_ascii=False), encoding="utf-8")
+    except Exception:
+        pass
+
+
+def estado_consultas():
+    est = _leer_json(ARCHIVO_CONSULTAS, {})
+    return [dict(est.get(k, {}), clave=k, nombre=nom, max_horas=h) for k, nom, h in CONSULTAS]
 
 
 def _leer_json(f, defecto):
@@ -1100,6 +1146,8 @@ def actualizar_reportes(driver):
                 }
         ini = fin + timedelta(days=1)
     ARCHIVO_DISTANCIA.write_text(json.dumps(dist, ensure_ascii=False), encoding="utf-8")
+    hoy_iso = hoy.isoformat()
+    marcar("distancia", True, f"{sum(1 for k in dist if k.startswith(hoy_iso))} vehículos con datos hoy · {len(dist)} días-vehículo guardados")
     # 2) Perfil de conducción: día por día (hoy y ayer siempre; el resto solo si falta)
     con_manejo = {k.split("|")[0] for k in man}
     faltan = [hoy - timedelta(days=i) for i in range(DIAS_HISTORICO)]
@@ -1127,6 +1175,7 @@ def actualizar_reportes(driver):
         if not any(k.startswith(d.isoformat() + "|") for k in man):
             man[f"{d.isoformat()}|-"] = {"Fecha": f"{d:%d/%m/%Y}", "Patente": "-"}   # día sin datos: no se vuelve a pedir
     ARCHIVO_MANEJO.write_text(json.dumps(man, ensure_ascii=False), encoding="utf-8")
+    marcar("manejo", True, f"{sum(1 for k in man if k.startswith(hoy_iso) and not k.endswith('|-'))} vehículos con datos hoy · {len(man)} días-vehículo guardados")
     log(f"Reportes: {len(dist)} días-vehículo de distancia · {len(man)} de manejo ({time.time() - t0:.0f}s)")
     return dist, man
 
@@ -1291,11 +1340,22 @@ def capturar_extras(driver, url_vivo):
     try:
         reportes = actualizar_reportes(driver)
     except Exception as e:
-        log(f"  Reportes del Centro de Monitoreo: FALLÓ ({str(e).splitlines()[0][:150]})")
+        err = str(e).splitlines()[0][:150]
+        log(f"  Reportes del Centro de Monitoreo: FALLÓ ({err})")
+        est = _leer_json(ARCHIVO_CONSULTAS, {})
+        for k in ("distancia", "manejo"):
+            if est.get(k, {}).get("intento", "") < datetime.now().isoformat(timespec="seconds")[:16]:
+                marcar(k, False, err)
     try:
-        actualizar_planilla()
+        salidas, _ = actualizar_planilla()
+        from datetime import date
+        ult = max(salidas) if salidas else None
+        hoy_p = date.today().isoformat()
+        marcar("planilla", bool(ult and ult >= hoy_p), f"última planilla guardada: {datetime.fromisoformat(ult):%d/%m/%Y}" if ult else "no hay ninguna planilla guardada"
+               + ("" if ult and ult >= hoy_p else " (falta la de hoy)"))
     except Exception as e:
         log(f"  Planilla de salidas: FALLÓ ({str(e).splitlines()[0][:150]})")
+        marcar("planilla", False, str(e).splitlines()[0][:150])
     consumos = _leer_json(ARCHIVO_CONSUMOS, [])
     tarjetas = _leer_json(ARCHIVO_TARJETAS, {"fecha": "", "filas": []})
     extras = {}
@@ -1312,6 +1372,7 @@ def capturar_extras(driver, url_vivo):
                 edad = (datetime.now() - datetime.fromisoformat(tarjetas["fecha"])).total_seconds() / 3600 \
                     if tarjetas.get("fecha") else 999
                 if edad < HORAS_TARJETAS and tarjetas["filas"]:
+                    marcar("tarjetas", True, f"{len(tarjetas['filas'])} tarjetas · se releen cada {HORAS_TARJETAS} h")
                     continue
                 nuevas = capturar_vista(driver, url, sello, espera=ESPERA_YPF_SEG, max_paginas=10)
                 filas = [normalizar_tarjeta(r) for r in (max(nuevas.values(), key=len) if nuevas else [])]
@@ -1320,6 +1381,7 @@ def capturar_extras(driver, url_vivo):
                     tarjetas = {"fecha": datetime.now().isoformat(timespec="seconds"), "filas": filas}
                     ARCHIVO_TARJETAS.write_text(json.dumps(tarjetas, ensure_ascii=False), encoding="utf-8")
                 log(f"  Tarjetas: {len(filas)}")
+                marcar("tarjetas", bool(filas), f"{len(filas)} tarjetas leídas" if filas else "la pantalla abrió pero no trajo tarjetas")
             elif "/suministro" in u:
                 paginas = 2 if consumos else 40
                 nuevas = capturar_vista(driver, url, sello, espera=ESPERA_YPF_SEG, max_paginas=paginas)
@@ -1335,11 +1397,16 @@ def capturar_extras(driver, url_vivo):
                 if agregadas:
                     ARCHIVO_CONSUMOS.write_text(json.dumps(consumos, ensure_ascii=False), encoding="utf-8")
                 log(f"  Consumos: {agregadas} cargas nuevas · {len(consumos)} en total")
+                marcar("cargas", bool(filas), f"{len(filas)} cargas leídas · {agregadas} nuevas · {len(consumos)} guardadas" if filas else "la pantalla abrió pero no trajo cargas")
             else:
                 nuevas = capturar_vista(driver, url, sello, espera=ESPERA_YPF_SEG, max_paginas=5)
                 extras.update(nuevas)
         except Exception as e:
             log(f"  {nombre_vista(url)}: FALLÓ ({str(e).splitlines()[0][:120]})")
+            if "/suministro" in u:
+                marcar("cargas", False, str(e).splitlines()[0][:150])
+            elif "/tarjeta" in u:
+                marcar("tarjetas", False, str(e).splitlines()[0][:150])
     dist, man = reportes or (_leer_json(ARCHIVO_DISTANCIA, {}), _leer_json(ARCHIVO_MANEJO, {}))
     if dist:
         extras["Reportes · Distancia diaria"] = list(dist.values())
@@ -1428,6 +1495,7 @@ def main_monitoreo():
                 if devs is None:
                     raise RuntimeError("la sesión venció o el portal no respondió")
                 devs = unificar_por_patente(devs)
+                marcar("vivo", True, f"{len(devs)} vehículos")
                 ahora = datetime.now()
                 guardar_muestra(devs, ahora)
                 filas = leer_historial()
@@ -1442,6 +1510,7 @@ def main_monitoreo():
             except Exception as e:
                 fallos += 1
                 log(f"ERROR: {str(e).splitlines()[0]} — reintentando")
+                marcar("vivo", False, str(e).splitlines()[0][:150])
                 try:
                     if fallos >= 3:
                         driver.quit()

@@ -62,9 +62,20 @@
   .legend{display:flex;gap:16px;font-size:12px;color:var(--muted);margin-bottom:6px}
   .legend span::before{content:"";display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px;background:var(--c)}
   tr.filtro th{padding:4px 4px 8px;cursor:default;border-bottom:1px solid var(--line)}
-  tr.filtro input{width:100%;min-width:54px;font:inherit;font-size:12px;padding:4px 6px;border:1px solid var(--line);border-radius:6px;font-weight:400;text-transform:none;letter-spacing:0;color:var(--ink)}
-  tr.filtro input:not(:placeholder-shown){border-color:var(--accent);background:#eaf3fb}
+  tr.filtro select{width:100%;min-width:70px;max-width:170px;font:inherit;font-size:12px;padding:4px 4px;border:1px solid var(--line);border-radius:6px;font-weight:400;text-transform:none;letter-spacing:0;color:var(--ink);background:#fff;cursor:pointer}
+  tr.filtro select.on{border-color:var(--accent);background:#eaf3fb;font-weight:600}
+  .cuenta b{color:var(--accent)}
   .cuenta{font-size:11px;color:var(--muted);margin-top:6px}
+  .consultas{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+  @media(max-width:1100px){.consultas{grid-template-columns:1fr}}
+  .cons{display:flex;gap:10px;align-items:flex-start;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:13px}
+  .luz{flex:none;width:16px;height:16px;border-radius:50%;margin-top:2px;box-shadow:inset 0 -2px 3px #0003}
+  .luz.verde{background:#1f9d74}.luz.roja{background:#d64545}.luz.gris{background:#b7c1cb}
+  .cons .d{font-size:12px;color:var(--muted);margin-top:2px}
+  .semcard{float:right;font-size:12px;font-weight:600;padding:3px 10px;border-radius:12px;display:inline-flex;gap:6px;align-items:center;cursor:help}
+  .semcard.verde{background:var(--okbg);color:#16704f}.semcard.roja{background:var(--badbg);color:#a12f2f}
+  .semcard i{width:10px;height:10px;border-radius:50%;display:inline-block}
+  .semcard.verde i{background:#1f9d74}.semcard.roja i{background:#d64545}
   .vacio{padding:24px;text-align:center;color:var(--muted);font-size:14px}
   .nota{font-size:11px;color:var(--muted);margin-top:8px}
   svg text{font-family:inherit}
@@ -101,16 +112,18 @@ header.marca .logo{height:58px;background:#fff;border-radius:12px;padding:4px 10
 <div class="activos" id="activos"></div>
 
 <main>
+  <h2 class="sec">¿El bot pudo consultar todo? · semáforo de cada fuente de datos</h2>
+  <div class="consultas" id="consultas"></div>
   <section id="secAhora" style="display:none">
     <h2 class="sec">Ahora · estado de la flota</h2>
     <div class="kpis ahora" id="kAhora"></div>
     <div class="card">
-      <h3>Cada vehículo en este momento</h3>
+      <h3><span class="semcard" data-nec="vivo"></span>Cada vehículo en este momento</h3>
       <p class="sub" id="subAhora"></p>
       <div class="tw"><table id="tAhora"></table></div>
     </div>
   </section>
-  <h2 class="sec" id="tResumen">Resumen</h2>
+  <h2 class="sec"><span class="semcard" data-nec="vivo,distancia,manejo,cargas" style="text-transform:none;letter-spacing:0"></span><span id="tResumen">Resumen</span></h2>
   <div class="kpis" id="kpis"></div>
 
   <h2 class="sec">Qué atender</h2>
@@ -118,19 +131,19 @@ header.marca .logo{height:58px;background:#fff;border-radius:12px;padding:4px 10
 
   <h2 class="sec">Vehículos</h2>
   <div class="card">
-    <h3>Tablero por vehículo</h3>
+    <h3><span class="semcard" data-nec="distancia,manejo,cargas,tarjetas"></span>Tablero por vehículo</h3>
     <p class="sub">Hacé clic en una fila para filtrar todo el tablero por ese vehículo · clic en los títulos para ordenar · km/L = km del GPS ÷ litros cargados en el período (más preciso en períodos largos) · <span style="color:var(--warn)">*</span> estimado con el odómetro que carga el chofer · “sin GPS”: vehículo que no está en el Centro de Monitoreo</p>
     <div class="tw"><table id="tVeh"></table></div>
   </div>
 
   <div class="grid2" style="margin-top:16px">
     <div class="card">
-      <h3>Km por día · promedio de días trabajados</h3>
+      <h3><span class="semcard" data-nec="distancia"></span>Km por día · promedio de días trabajados</h3>
       <p class="sub">La línea punteada es el promedio · <span style="color:#e19a2b">naranja</span> más de 10% arriba del promedio · <span style="color:#d64545">rojo</span> más de 30% arriba (más km = más gasto: revisar rutas)</p>
       <div id="gKm"></div>
     </div>
     <div class="card">
-      <h3>Horas de motor encendido por día</h3>
+      <h3><span class="semcard" data-nec="distancia"></span>Horas de motor encendido por día</h3>
       <div class="legend"><span style="--c:#0a6fb5">En movimiento</span><span style="--c:#e19a2b">Ralentí (motor encendido sin circular)</span></div>
       <div id="gMotor"></div>
     </div>
@@ -138,7 +151,7 @@ header.marca .logo{height:58px;background:#fff;border-radius:12px;padding:4px 10
 
   <h2 class="sec">Incidentes de manejo</h2>
   <div class="card">
-    <h3>Incidentes de manejo · mismos eventos que el Perfil de conducción de YPF</h3>
+    <h3><span class="semcard" data-nec="manejo,distancia,planilla"></span>Incidentes de manejo · mismos eventos que el Perfil de conducción de YPF</h3>
     <div class="rapidos" id="incVista" style="margin:6px 0 8px"><button data-v="patente" class="on">Por vehículo</button><button data-v="chofer">Por chofer</button><button data-v="fecha">Por día</button></div>
     <p class="sub">Excesos de velocidad por tramo (velocidad máxima de cada calle o ruta), aceleraciones, frenadas y giros bruscos, tal como los cuenta YPF · c/100 km = cada 100 km recorridos · clic en una fila para filtrar</p>
     <div class="tw"><table id="tInc"></table></div>
@@ -146,20 +159,20 @@ header.marca .logo{height:58px;background:#fff;border-radius:12px;padding:4px 10
 
   <h2 class="sec">Repartos</h2>
   <div class="card">
-    <h3>Consumo y gasto por reparto</h3>
+    <h3><span class="semcard" data-nec="planilla,distancia,cargas"></span>Consumo y gasto por reparto</h3>
     <p class="sub" id="subRep">Cada día se imputa al reparto en el que salió el móvil según la Planilla de Salidas Diarias · clic en una fila para filtrar</p>
     <div class="tw"><table id="tRep"></table></div>
   </div>
 
   <h2 class="sec">Choferes</h2>
   <div class="card">
-      <h3>Ranking de choferes · ahorro y manejo</h3>
+      <h3><span class="semcard" data-nec="planilla,distancia,manejo,cargas"></span>Ranking de choferes · ahorro y manejo</h3>
       <div id="premio" style="margin:6px 0 10px;padding:10px 12px;border-radius:10px;background:#fff7e0;color:#5c4400;font-size:14px"></div>
       <p class="sub" id="subCho">Clic en un chofer para filtrar · puntaje de manejo del Centro de Monitoreo (0–100) · excesos, frenadas y aceleraciones bruscas cada 100 km · el chofer de cada día sale de la Planilla de Salidas Diarias</p>
       <div class="tw"><table id="tCho"></table></div>
   </div>
   <div class="card" style="margin-top:16px">
-      <h3>Evolución del consumo</h3>
+      <h3><span class="semcard" data-nec="cargas"></span>Evolución del consumo</h3>
       <p class="sub" id="subTend"></p>
       <div id="gTend"></div>
   </div>
@@ -171,7 +184,7 @@ header.marca .logo{height:58px;background:#fff;border-radius:12px;padding:4px 10
    - Centro de Monitoreo · Recorridos diarios: km, horas de motor, ralentí, excesos (por vehículo y día)
    - YPF en Ruta · Consumos: cargas con litros, $, chofer y tramos de km/L
    ===================================================================== */
-let REG = [], CARGAS = [], HOY = new Date(), INFO = {}, VEHINFO = {}, VIVO = [], SALHOY = {}, EN_CURSO = false;
+let CONSULTAS = [], REG = [], CARGAS = [], HOY = new Date(), INFO = {}, VEHINFO = {}, VIVO = [], SALHOY = {}, EN_CURSO = false;
 const iso = d => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
 function fechaISO(t) {             // "26/11/2026" o "25/11/2026 13:26:01" -> "2026-11-26"
   const m = String(t || '').match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/);
@@ -196,6 +209,7 @@ function prepararDatos(D) {
   VEHINFO = {};
   (F['Planilla · Vehículos'] || []).forEach(x => { VEHINFO[String(x.Patente).toUpperCase()] = x; });
   VIVO = D.vivo || [];
+  CONSULTAS = D.consultas || [];
   SALHOY = SAL;
   const choferDe = (pat, f) => SAL[f + '|' + pat]?.Chofer || null;
   const repartoDe = (pat, f) => SAL[f + '|' + pat]?.Reparto || null;
@@ -435,7 +449,7 @@ function renderAhora(ver) {
     .sort((a, b) => a.ord - b.ord || (b.km || 0) - (a.km || 0));
   const cnt = e => VIVO.filter(x => x.estado === e).length;
   const tot = k => sum(filas, f => f[k] || 0);
-  const hace = t => { if (!t) return '–'; const m = Math.round((Date.now() - new Date(t)) / 6e4);
+  const hace2 = t => { if (!t) return '–'; const m = Math.round((Date.now() - new Date(t)) / 6e4);
     return m < 1 ? 'recién' : m < 60 ? `hace ${m} min` : m < 1440 ? `hace ${Math.floor(m / 60)} h ${m % 60} min` : `hace ${Math.floor(m / 1440)} días`; };
   const k = (t, val, sub, color) => `<div class="kpi"><div class="t">${t}</div><div class="v" style="${color ? 'color:' + color : ''}">${val}</div>${sub ? `<div class="delta eq">${sub}</div>` : ''}</div>`;
   $('kAhora').innerHTML = [
@@ -446,7 +460,7 @@ function renderAhora(ver) {
     k('Km hoy', fmt(tot('km')), `${mins(tot('hr'))} de ralentí`),
     k('Cargado hoy', fmt(sum(cargHoy, c => c.litros)) + ' <small>L</small>', cargHoy.length ? `${cargHoy.length} carga${cargHoy.length > 1 ? 's' : ''} · $ ${fmt(sum(cargHoy, c => c.importe) / 1000)} mil` : 'sin cargas todavía'),
   ].join('');
-  $('subAhora').textContent = `Datos del Centro de Monitoreo · última actualización ${INFO.actualizado ? hace(INFO.actualizado) : '–'} (se actualiza cada 5 minutos) · primero los que están en ralentí`;
+  $('subAhora').textContent = `Datos del Centro de Monitoreo · última actualización ${INFO.actualizado ? hace2(INFO.actualizado) : '–'} (se actualiza cada 5 minutos) · primero los que están en ralentí`;
   const col = {'En movimiento': 'var(--ok)', 'Ralentí': 'var(--warn)', 'Detenido': '#9aa5b1', 'Sin señal': 'var(--bad)'};
   const lim = 80;
   $('tAhora').innerHTML = !filas.length ? '<tr><td class="vacio">Sin datos en vivo</td></tr>' :
@@ -460,7 +474,7 @@ function renderAhora(ver) {
       <td>${x.ex ? `<span class="chip bad">${x.ex}</span>` : x.ex === 0 ? '0' : '–'}</td>
       <td>${x.litros ? fmt(x.litros) + ' L' : '–'}</td>
       <td style="text-align:left">${esc(x.chofer) || '–'}</td><td>${esc(x.reparto) || '–'}</td>
-      <td>${hace(x.ultima)}</td>
+      <td>${hace2(x.ultima)}</td>
       <td>${x.lat && x.lon ? `<a href="https://www.google.com/maps?q=${x.lat},${x.lon}" target="_blank" rel="noopener">Ver 📍</a>` : ''}</td></tr>`).join('') + '</tbody>';
 }
 
@@ -588,7 +602,7 @@ function render() {
   const fdI = s => s ? s.split('-').reverse().join('/') : '';
   const chipN = (v, malo) => !v ? '0' : `<span class="chip ${malo ? 'bad' : 'warn'}">${fmt(v)}</span>`;
   tabla('tInc', [
-    {k:'k', t: INC_VISTA === 'patente' ? 'Vehículo' : INC_VISTA === 'chofer' ? 'Chofer' : 'Día', l:1, f:v => `<b>${esc(INC_VISTA === 'fecha' ? fdI(v) : v)}</b>`},
+    {k:'k', t: INC_VISTA === 'patente' ? 'Vehículo' : INC_VISTA === 'chofer' ? 'Chofer' : 'Día', l:1, ft:v => INC_VISTA === 'fecha' ? fdI(v) : v, f:v => `<b>${esc(INC_VISTA === 'fecha' ? fdI(v) : v)}</b>`},
     {k:'km', t:'Km', f:v => fmt(v)},
     {k:'ex', t:'Excesos de velocidad', f:(v, o) => chipN(v, o.ex100 > 5)},
     {k:'tExc', t:'Tiempo en exceso', f:v => v >= 0.5 ? mins(v / 60) : '–'},
@@ -610,7 +624,7 @@ function render() {
   const fdS = s => s ? s.split('-').reverse().join('/') : '';
   $('subRep').textContent = `Cada día se imputa al reparto en el que salió el móvil según la Planilla de Salidas Diarias${INFO.salDesde ? ' (desde ' + fdS(INFO.salDesde) + ')' : ''}  · se filtra por el período elegido arriba · litros consumidos = km de cada día ÷ km/L del tramo entre cargas de ese móvil · clic en una fila para filtrar`;
   if (R.length) tabla('tRep', [
-    {k:'k', t:'Reparto', f:v => `<b>Reparto ${esc(v)}</b>`},
+    {k:'k', t:'Reparto', ft:v => 'Reparto ' + v, f:v => `<b>Reparto ${esc(v)}</b>`},
     {k:'nd', t:'Días', f:v => fmt(v)}, {k:'km', t:'Km', f:v => fmt(v)}, {k:'kmd', t:'Km/día', f:v => fmt(v)},
     {k:'hm', t:'Horas motor/día', f:v => isFinite(v) ? fmt(v, 1) + ' h' : '–'},
     {k:'ralMin', t:'Ralentí min/día', f:(v, o) => isFinite(v) ? `<span class="chip ${o.ralPct > 30 ? 'bad' : o.ralPct > 18 ? 'warn' : 'ok'}">${fmt(v)} min · ${fmt(o.ralPct)}%</span>` : '–'},
@@ -661,24 +675,12 @@ function render() {
   tendencia(regs, desde, hasta, p.obj);
 }
 
-/* Filtros por columna en cada cuadro: texto ("pablo", "iveco") o números (">50", "<10", "30-70", ">=5").
-   Se aplican sobre el valor de la columna (ralentí en minutos, %, km...) y se mantienen al actualizar. */
+/* Filtros por columna en cada cuadro (como en Excel): un desplegable debajo de cada título.
+   Columnas de texto: se elige un valor de la lista. Columnas de números: mayores/menores al promedio, los más altos o más bajos, con o sin dato.
+   Se pueden combinar varias columnas y se mantienen cuando el tablero se actualiza solo. */
 const FIL = {};
-const sinHtml = h => String(h ?? '').replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
-function cumple(txt, val, filtroTxt) {
-  const f = filtroTxt.trim().replace(/,/g, '.');
-  if (!f) return true;
-  const num = typeof val === 'number' ? val : NaN;
-  let m;
-  if ((m = f.match(/^(>=|<=|>|<|=)\s*(-?\d+(\.\d+)?)$/))) {
-    if (!isFinite(num)) return false;
-    const x = +m[2];
-    return m[1] === '>' ? num > x : m[1] === '<' ? num < x : m[1] === '>=' ? num >= x : m[1] === '<=' ? num <= x : Math.abs(num - x) < 1e-9;
-  }
-  if ((m = f.match(/^(-?\d+(\.\d+)?)\s*(-|a|\.\.)\s*(-?\d+(\.\d+)?)$/))) return isFinite(num) && num >= +m[1] && num <= +m[4];
-  const norm = t => String(t).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
-  return norm(txt).includes(norm(filtroTxt.trim()));
-}
+const sinHtml = h => String(h ?? '').replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
+const OPC_NUM = [['>prom', 'Mayores al promedio'], ['<prom', 'Menores al promedio'], ['top3', 'Los 3 más altos'], ['bot3', 'Los 3 más bajos'], ['top5', 'Los 5 más altos'], ['bot5', 'Los 5 más bajos'], ['dato', 'Con dato'], ['nodato', 'Sin dato (–)']];
 function tabla(id, cols, data, esSel, alClic, alFiltrar) {
   const o = orden[id];
   if (o) data = data.slice().sort((a, b) => { const x = a[o.k], y = b[o.k];
@@ -686,20 +688,42 @@ function tabla(id, cols, data, esSel, alClic, alFiltrar) {
     return o.asc ? r : -r; });
   const fil = FIL[id] ||= {};
   const celdas = data.map(r => cols.map(c => c.f ? c.f(r[c.k], r) : esc(r[c.k])));
-  const visibles = () => data.map((r, i) => i).filter(i => cols.every((c, j) => !fil[c.k] || cumple(sinHtml(celdas[i][j]), c.fv ? c.fv(data[i]) : data[i][c.k], fil[c.k])));
+  // texto para filtrar: el valor de la columna (no lo que se agrega abajo, como "en evaluación")
+  const textos = data.map((r, i) => cols.map((c, j) => { const v = r[c.k];
+    return c.ft ? String(c.ft(v, r) ?? '') : typeof v === 'string' ? v : Array.isArray(v) ? String(v[0] ?? '') : sinHtml(celdas[i][j]); }));
+  const valor = (c, r) => { const v = c.fv ? c.fv(r) : r[c.k]; return typeof v === 'number' && isFinite(v) ? v : NaN; };
+  const esNum = cols.map(c => c.k !== 'k' && data.some(r => isFinite(valor(c, r))) && data.every(r => { const v = c.fv ? c.fv(r) : r[c.k]; return v == null || typeof v === 'number'; }));
+  // qué filas pasa cada filtro numérico (se calcula sobre todas las filas del cuadro)
+  const pasaNum = (j, f) => { const c = cols[j], vals = data.map(r => valor(c, r)), conDato = vals.filter(isFinite);
+    const prom = conDato.length ? sum(conDato) / conDato.length : NaN, ord = conDato.slice().sort((a, b) => b - a);
+    return vals.map(v => f === 'dato' ? isFinite(v) : f === 'nodato' ? !isFinite(v) : !isFinite(v) ? false
+      : f === '>prom' ? v > prom : f === '<prom' ? v < prom
+      : f.startsWith('top') ? v >= ord[Math.min(+f.slice(3), ord.length) - 1] : v <= ord[Math.max(ord.length - +f.slice(3), 0)]); };
+  const visibles = () => { let ok = data.map(() => true);
+    cols.forEach((c, j) => { const f = fil[c.k]; if (!f) return;
+      if (esNum[j] && f.startsWith('#')) { const p = pasaNum(j, f.slice(1)); ok = ok.map((x, i) => x && p[i]); }
+      else ok = ok.map((x, i) => x && textos[i][j] === f); });
+    return data.map((r, i) => i).filter(i => ok[i]); };
   const cuerpo = () => { const vis = visibles();
     $(id).querySelector('tbody').innerHTML = vis.length ? vis.map(i => `<tr data-i="${i}" class="${esSel(data[i]) ? 'sel' : ''}">${cols.map((c, j) => `<td class="${c.l ? 'l' : ''}">${celdas[i][j]}</td>`).join('')}</tr>`).join('')
       : `<tr><td colspan="${cols.length}" class="vacio">Ninguna fila cumple los filtros</td></tr>`;
     $(id).querySelectorAll('tbody tr[data-i]').forEach(tr => tr.onclick = () => alClic(data[+tr.dataset.i]));
     const n = Object.values(fil).filter(Boolean).length, cu = $(id + '_cuenta');
-    if (cu) cu.innerHTML = n ? `Mostrando ${vis.length} de ${data.length} · <a href="#" data-limpia="${id}">quitar filtros de este cuadro</a>` : '';
+    if (cu) cu.innerHTML = n ? `<b>Filtrado:</b> mostrando ${vis.length} de ${data.length} · <a href="#" data-limpia="${id}">quitar los filtros de este cuadro</a>` : '';
     if (alFiltrar) alFiltrar(vis.map(i => data[i]));
   };
+  const opciones = (c, j) => {
+    const sel = fil[c.k] || '';
+    let ops = esNum[j] ? OPC_NUM.map(([v, t]) => ['#' + v, t])
+      : [...new Set(textos.map(t => t[j]).filter(t => t && t !== '–'))].sort((a, b) => a.localeCompare(b, 'es', {numeric: true})).map(t => [t, t]);
+    if (sel && !ops.some(([v]) => v === sel)) ops.unshift([sel, sel]);
+    return `<option value="">Todos</option>` + ops.map(([v, t]) => `<option value="${esc(v)}"${v === sel ? ' selected' : ''}>${esc(t)}</option>`).join('');
+  };
   $(id).innerHTML = `<thead><tr>${cols.map(c => `<th class="${c.l ? 'l' : ''}" data-k="${c.k}">${c.t}${o && o.k === c.k ? (o.asc ? ' ▲' : ' ▼') : ''}</th>`).join('')}</tr>
-    <tr class="filtro">${cols.map(c => `<th><input data-k="${c.k}" placeholder="filtrar" title="Texto (ej.: pablo) o números (ej.: >50, <10, 30-70)" value="${esc(fil[c.k] || '')}"></th>`).join('')}</tr></thead><tbody></tbody>`;
+    <tr class="filtro">${cols.map((c, j) => `<th><select data-k="${c.k}" title="Filtrar por ${esc(sinHtml(c.t))}">${opciones(c, j)}</select></th>`).join('')}</tr></thead><tbody></tbody>`;
   if (!$(id + '_cuenta')) $(id).insertAdjacentHTML('afterend', `<div class="cuenta" id="${id}_cuenta"></div>`);
   $(id).querySelectorAll('thead tr:first-child th').forEach(th => th.onclick = () => { const k = th.dataset.k; orden[id] = {k, asc: orden[id]?.k === k ? !orden[id].asc : false}; render(); });
-  $(id).querySelectorAll('tr.filtro input').forEach(inp => { inp.onclick = e => e.stopPropagation(); inp.oninput = () => { fil[inp.dataset.k] = inp.value; cuerpo(); }; });
+  $(id).querySelectorAll('tr.filtro select').forEach(sl => { sl.classList.toggle('on', !!sl.value); sl.onclick = e => e.stopPropagation(); sl.onchange = () => { fil[sl.dataset.k] = sl.value; sl.classList.toggle('on', !!sl.value); cuerpo(); }; });
   cuerpo();
 }
 document.addEventListener('click', e => { const a = e.target.closest('[data-limpia]'); if (!a) return; e.preventDefault(); FIL[a.dataset.limpia] = {}; render(); });
@@ -752,6 +776,35 @@ function tendencia(regs, desde, hasta, obj) {
   $('gTend').innerHTML = s + '</svg>';
 }
 
+/* ============================== semáforo de las consultas del bot ============================== */
+const hace = t => { if (!t) return 'nunca'; const m = Math.round((Date.now() - new Date(t)) / 6e4);
+  return m < 1 ? 'recién' : m < 60 ? `hace ${m} min` : m < 1440 ? `hace ${Math.floor(m / 60)} h ${m % 60} min` : `hace ${Math.floor(m / 1440)} días`; };
+function luzDe(c) {
+  if (!c || !c.intento) return 'gris';
+  const edadH = c.ultimo_ok ? (Date.now() - new Date(c.ultimo_ok)) / 36e5 : Infinity;
+  return c.ok && edadH <= (c.max_horas || 2) ? 'verde' : 'roja';
+}
+function renderConsultas() {
+  const datosViejos = !INFO.actualizado || (Date.now() - INFO.actualizado) / 6e4 > 40;
+  const filas = CONSULTAS.length ? CONSULTAS : [];
+  $('consultas').innerHTML = (datosViejos ? `<div class="cons"><span class="luz roja"></span><div><b>El bot no publicó datos nuevos</b><div class="d">última publicación ${INFO.actualizado ? hace(INFO.actualizado) : 'desconocida'} · revisá Actions en GitHub</div></div></div>` : '')
+    + (filas.length ? filas.map(c => { const l = luzDe(c);
+      return `<div class="cons"><span class="luz ${l}"></span><div><b>${esc(c.nombre)}</b>
+        <div class="d">${l === 'gris' ? 'todavía no se consultó con esta versión del bot' : l === 'verde' ? `✔ consultado bien ${hace(c.ultimo_ok)}` : `✖ ${c.ok ? 'sin datos nuevos' : 'falló'} ${hace(c.intento)} · última vez bien: ${hace(c.ultimo_ok)}`}</div>
+        ${c.detalle ? `<div class="d">${esc(c.detalle)}</div>` : ''}</div></div>`; }).join('')
+      : '<div class="cons"><span class="luz gris"></span><div><b>Esperando la próxima corrida del bot</b><div class="d">en unos minutos aparece el estado de cada consulta</div></div></div>');
+  const porClave = Object.fromEntries(CONSULTAS.map(c => [c.clave, c]));
+  document.querySelectorAll('.semcard').forEach(el => {
+    const nec = el.dataset.nec.split(','), malas = nec.filter(k => luzDe(porClave[k]) !== 'verde');
+    const nombres = k => (porClave[k] && porClave[k].nombre) || k;
+    if (!CONSULTAS.length) { el.style.display = 'none'; return; }
+    el.style.display = '';
+    el.className = 'semcard ' + (malas.length || datosViejos ? 'roja' : 'verde');
+    el.innerHTML = malas.length || datosViejos ? `<i></i>Datos incompletos` : `<i></i>Consultó todo`;
+    el.title = (malas.length ? 'No se pudo consultar:\n• ' + malas.map(nombres).join('\n• ') + '\n\n' : '') + 'Este cuadro usa:\n• ' + nec.map(nombres).join('\n• ');
+  });
+}
+
 /* ============================== carga y actualización automática ============================== */
 function estadoDatos() {
   const fd = s => s ? s.split('-').reverse().join('/') : '–';
@@ -768,14 +821,14 @@ function cargar() {
     prepararDatos(window.DATOS_YPF); llenarFiltros();
     HOY = new Date();
     if (primeraCarga) { primeraCarga = false; aplicarRapido('mes'); } else render();
-    estadoDatos(); }, () => estadoDatos());
+    estadoDatos(); renderConsultas(); }, () => estadoDatos());
   const sc = document.createElement('script');
   sc.src = 'datos.js?t=' + Date.now();
   sc.onload = () => { sc.remove(); if (!window.DATOS_YPF) return;
     prepararDatos(window.DATOS_YPF); llenarFiltros();
     HOY = new Date();
     if (primeraCarga) { primeraCarga = false; aplicarRapido('mes'); } else render();
-    estadoDatos(); };
+    estadoDatos(); renderConsultas(); };
   sc.onerror = () => { sc.remove(); estadoDatos(); };
   document.body.appendChild(sc);
 }
