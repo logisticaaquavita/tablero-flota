@@ -1018,12 +1018,18 @@ def _arr(d, fin=False):
     return [d.year, d.month, d.day, 23 if fin else 0, 59 if fin else 0, 0]
 
 
-def pedir_reporte(driver, endpoint, desde, hasta):
+def pedir_reporte(driver, endpoint, desde, hasta, intentos=3):
+    """El servidor de reportes de YPF a veces responde 404 o no termina: se reintenta."""
     driver.set_script_timeout(300)
-    r = driver.execute_async_script(JS_REPORTE, endpoint, _arr(desde), _arr(hasta, True))
-    if not r or r.get("error"):
-        raise RuntimeError(f"reporte {endpoint}: {r.get('error') if r else 'sin respuesta'}")
-    return r["filas"]
+    for i in range(intentos):
+        r = driver.execute_async_script(JS_REPORTE, endpoint, _arr(desde), _arr(hasta, True))
+        if r and not r.get("error"):
+            return r["filas"]
+        err = r.get("error") if r else "sin respuesta"
+        if i < intentos - 1:
+            log(f"  reporte {endpoint}: {err} — reintento {i + 2}/{intentos}")
+            time.sleep(6 * (i + 1))
+    raise RuntimeError(f"reporte {endpoint}: {err} (después de {intentos} intentos)")
 
 
 JS_ENDPOINTS = r"""
