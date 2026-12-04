@@ -1268,7 +1268,7 @@ const [base, headers, cb] = arguments;
       const resp = await fetch(u, {headers});
       const txt = await resp.text();
       let r = null; try { r = JSON.parse(txt); } catch (e) {}
-      if (!r || !r.value) return cb({error: 'HTTP ' + resp.status + ' · claves: ' + (r ? Object.keys(r).join(',') : 'no es JSON') + ' · error: ' + JSON.stringify(r && r.error).slice(0, 200) + ' · estado: ' + JSON.stringify(r && r.requestStatus).slice(0, 100)});
+      if (!r || !r.value) return cb({error: 'HTTP ' + resp.status + ' · claves: ' + (r ? Object.keys(r).join(',') : 'no es JSON') + ' · error: ' + String(JSON.stringify(r && r.error)).slice(0, 200) + ' · estado: ' + String(JSON.stringify(r && r.requestStatus)).slice(0, 100)});
       const v = r.value;
       const it = v.items || [];
       total = v.total;
