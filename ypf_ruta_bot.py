@@ -1062,51 +1062,68 @@ def diagnostico_reportes(driver):
     diag_analitica(driver)
 
 
+def _estructura(obj, ruta="", out=None, prof=0):
+    """Describe un JSON: rutas de campos y ejemplos SOLO de campos de tipo/alerta/velocidad (el registro es público)."""
+    if out is None:
+        out = {}
+    if prof > 6:
+        return out
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            _estructura(v, f"{ruta}.{k}" if ruta else k, out, prof + 1)
+    elif isinstance(obj, list):
+        out.setdefault(ruta + "[]", set()).add(f"lista de {len(obj)}")
+        for v in obj[:200]:
+            _estructura(v, ruta + "[]", out, prof + 1)
+    else:
+        ej = out.setdefault(ruta, set())
+        hoja = ruta.split(".")[-1]
+        if re.search(r"type|tipo|alert|event|rule|regla|name|nombre|desc|speed|veloc|limit|range|rango|level|nivel|categ|label|serie|prior", hoja, re.I) \
+                and not re.search(r"driver|conductor|user|email|address|direc|plate|placa|alias|client|contact|phone", hoja, re.I) and len(ej) < 40:
+            ej.add(str(obj)[:60])
+    return out
+
+
+def _log_json(etiqueta, url, cuerpo):
+    est = _estructura(cuerpo)
+    log(f"DIAG [{etiqueta}] {re.sub(r'^https?://[^/]+', '', url)[:100]} campos: {', '.join(sorted(est))[:1500]}")
+    for k, v in sorted(est.items()):
+        if v and not k.endswith("[]"):
+            log(f"DIAG [{etiqueta}]   {k}: {' | '.join(sorted(v))[:900]}")
+
+
 def diag_monitoreo(driver):
-    """Recorre las secciones del Centro de Monitoreo y anota qué datos trae cada una (sin valores sensibles)."""
-    try:
-        devs = consultar_vivo(driver) or []
-        log(f"DIAG vivo: {len(devs)} equipos · patentes: {sorted((d.get('automotor_plate') or d.get('alias') or '?') for d in devs)}")
-        log(f"DIAG vivo campos: {sorted(devs[0].keys()) if devs else []}")
-    except Exception as e:
-        log(f"DIAG vivo: falló {str(e)[:150]}")
-    driver.get("https://monitoreoruta.com/OnlineTracking/Index/es"); time.sleep(8)
-    links = []
-    for a in driver.find_elements(By.CSS_SELECTOR, "a[href]"):
-        t, h = (a.text or "").strip(), a.get_attribute("href") or ""
-        if t and "monitoreoruta.com" in h and len(t) < 30 and not re.search(r"logout|salir|signout", h, re.I):
-            links.append((t, h.split("#")[0]))
-    links = list(dict.fromkeys(links))
-    log("DIAG nav: " + " | ".join(f"{t} -> {re.sub(r'^https?://[^/]+', '', h)}" for t, h in links))
-    vistos = set()
-    for t, h in links:
-        if h in vistos or re.search(r"OnlineTracking|Analytics|Config|Account|Home", h, re.I):
-            continue
-        vistos.add(h)
+    """Segunda pasada: alertas por tipo, reglas de alertas y análisis de velocidad (sin datos sensibles)."""
+    paginas = [("Monitor", "https://monitoreoruta.com/Gates/Index/es?code=2", 25),
+               ("Eventos", "https://monitoreoruta.com/Gates/Index/es?code=3", 20),
+               ("Dashboard", "https://monitoreoruta.com/Gates/Index/es?code=1", 20)]
+    for etq, url, espera in paginas:
         try:
-            driver.get_log("performance"); driver.get(h); time.sleep(15)
-            pedidos = []
-            for ent in driver.get_log("performance"):
-                m = json.loads(ent["message"])["message"]
-                if m.get("method") == "Network.requestWillBeSent":
-                    u = m["params"]["request"]["url"]
-                    if not re.search(r"\.(js|css|png|svg|jpg|woff2?|gif|ico)(\?|$)|google|tile|osm|KeepSession", u):
-                        pedidos.append(re.sub(r"^https?://", "", u)[:130])
-            log(f"DIAG [{t}] pedidos: {' || '.join(list(dict.fromkeys(pedidos))[:25])}")
+            driver.get_log("performance"); driver.get(url); time.sleep(espera)
             for u, cuerpo in respuestas_json(driver):
-                for ruta, filas in listas_de_registros(cuerpo):
-                    pl = [aplanar(f) for f in filas]
-                    claves = sorted({k for f in pl[:30] for k in f})
-                    log(f"DIAG [{t}] {re.sub(r'^https?://[^/]+', '', u)[:90]} {ruta}: {len(pl)} filas · {', '.join(claves)[:1200]}")
-                    for k in claves:
-                        if re.search(r"event|tipo|type|desc|categ|name|nombre|alert|rule|regla|motivo|reason|level|nivel|speed|veloc", k, re.I) and not re.search(r"driver|conductor|plate|patente|alias|address|user|email", k, re.I):
-                            vals = list(dict.fromkeys(str(f.get(k))[:50] for f in pl if f.get(k) not in (None, "")))
-                            if vals:
-                                log(f"DIAG [{t}]   {k}: {' | '.join(vals[:40])}")
-            txt = re.sub(r"\s+", " ", driver.find_element(By.TAG_NAME, "body").text)[:900]
-            log(f"DIAG [{t}] texto: {txt}")
+                if re.search(r"Zones|Markers|Landmarks|CustomSettings|GetSound|KeepSession", u):
+                    continue
+                _log_json(etq, u, cuerpo)
         except Exception as e:
-            log(f"DIAG [{t}]: falló {str(e)[:150]}")
+            log(f"DIAG [{etq}]: falló {str(e)[:150]}")
+    # configuración de alertas y reglas: nombres de las reglas (texto de la página)
+    try:
+        driver.get("https://monitoreoruta.com/Settings/Devices/es"); time.sleep(6)
+        links = [(a.text.strip(), a.get_attribute("href")) for a in driver.find_elements(By.CSS_SELECTOR, "a[href]")
+                 if a.text and re.search(r"Reglas|alertas|Notificaciones|Analítica|Conductores", a.text)]
+        log("DIAG settings links: " + " | ".join(f"{t} -> {re.sub(r'^https?://[^/]+', '', h or '')}" for t, h in links))
+        for t, h in links:
+            if not h or not re.search(r"Reglas|alertas", t):
+                continue
+            driver.get_log("performance"); driver.get(h); time.sleep(10)
+            txt = re.sub(r"\s+", " ", driver.find_element(By.TAG_NAME, "body").text)
+            txt = txt.split("Configuraciones", 1)[-1][:2500]
+            log(f"DIAG [{t}] texto: {txt}")
+            for u, cuerpo in respuestas_json(driver):
+                if not re.search(r"Zones|Markers|Landmarks|KeepSession", u):
+                    _log_json(t, u, cuerpo)
+    except Exception as e:
+        log(f"DIAG settings: falló {str(e)[:150]}")
 
 
 def diag_analitica(driver):
