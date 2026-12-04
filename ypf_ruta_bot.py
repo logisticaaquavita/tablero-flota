@@ -1012,7 +1012,21 @@ def diagnostico_reportes(driver):
 def diag_analitica(driver):
     base = "https://www.analiticaruta.com/Dashboard/Index?view=FleetUse"
     try:
-        driver.get(base); time.sleep(4); asegurar_sesion(driver, base); time.sleep(12)
+        driver.get(base); time.sleep(5)
+        txt = re.sub(r"\s+", " ", driver.find_element(By.TAG_NAME, "body").text)[:400]
+        bots = [((e.text or e.get_attribute("value") or "").strip(), e.get_attribute("href") or "") for e in driver.find_elements(By.CSS_SELECTOR, "a, button, input[type=submit]") if visible(e)]
+        log(f"DIAG analítica inicio: {txt} · botones: {bots[:20]}")
+        if not clic_boton(driver, ["ingresar", "iniciar", "sign in", "login", "acceder", "entrar"]):
+            for e in driver.find_elements(By.CSS_SELECTOR, "a"):
+                if visible(e) and re.search(r"login|signin|account", e.get_attribute("href") or "", re.I):
+                    e.click(); break
+        time.sleep(5)
+        try:
+            WebDriverWait(driver, 20).until(lambda d: hay_formulario_login(d) or campo_email_solo(d) or "Dashboard" in d.current_url)
+        except TimeoutException:
+            pass
+        asegurar_sesion(driver, base); time.sleep(5)
+        driver.get(base); time.sleep(12)
         log(f"DIAG analítica: página {re.sub(r'[?#].*', '', driver.current_url)}")
         vistas = []
         for a in driver.find_elements(By.CSS_SELECTOR, "a[href]"):
