@@ -1288,19 +1288,25 @@ def leer_alertas(driver):
     driver.get_log("performance")
     driver.get(URL_MONITOR)
     asegurar_sesion(driver, URL_MONITOR)
-    base, headers = None, {}
+    base, headers, vistos = None, {}, []
     t0 = time.time()
-    while not base and time.time() - t0 < 45:      # la pantalla tarda en pedir las alertas
+    while not base and time.time() - t0 < 50:      # la pantalla tarda en pedir las alertas
         time.sleep(3)
         for ent in driver.get_log("performance"):
             m = json.loads(ent["message"])["message"]
-            if m.get("method") == "Network.requestWillBeSent":
-                rq = m["params"]["request"]
-                if "monitor-unit-alerts-with-alias" in rq["url"] and rq.get("method", "GET") == "GET":
-                    base = rq["url"]
-                    headers = {k: v for k, v in rq.get("headers", {}).items() if k.lower() in ("authorization", "accept", "x-requested-with") or k.lower().startswith("x-")}
+            met = m.get("method", "")
+            if met in ("Network.requestWillBeSent", "Network.responseReceived"):
+                rq = m["params"].get("request") or m["params"].get("response") or {}
+                u = rq.get("url", "")
+                vistos.append(re.sub(r"\?.*", "", re.sub(r"^https?://", "", u))[:80])
+                if "alerts-with-alias" in u or ("unit-alerts" in u and not base):
+                    base = u
+                    h = rq.get("headers", {}) if met == "Network.requestWillBeSent" else rq.get("requestHeaders", {})
+                    headers.update({k: v for k, v in (h or {}).items() if k.lower() in ("authorization", "accept") or k.lower().startswith("x-")})
     if not base:
+        log("  Alertas: pedidos vistos: " + " | ".join(list(dict.fromkeys(v for v in vistos if not re.search(r"\.(js|css|png|svg|html|woff2?|mp3)$", v)))[:30]))
         raise RuntimeError("la pantalla Monitor no pidió las alertas")
+    log(f"  Alertas: pedido encontrado ({re.sub(r'[?].*', '', base)}) · encabezados: {sorted(headers)}")
     driver.set_script_timeout(180)
     r = driver.execute_async_script(JS_ALERTAS, base, headers)
     if not r or r.get("error"):
