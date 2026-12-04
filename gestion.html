@@ -136,6 +136,14 @@ header.marca .logo{height:58px;background:#fff;border-radius:12px;padding:4px 10
     </div>
   </div>
 
+  <h2 class="sec">Incidentes de manejo</h2>
+  <div class="card">
+    <h3>Incidentes de manejo · mismos eventos que el Perfil de conducción de YPF</h3>
+    <div class="rapidos" id="incVista" style="margin:6px 0 8px"><button data-v="patente" class="on">Por vehículo</button><button data-v="chofer">Por chofer</button><button data-v="fecha">Por día</button></div>
+    <p class="sub">Excesos de velocidad por tramo (velocidad máxima de cada calle o ruta), aceleraciones, frenadas y giros bruscos, tal como los cuenta YPF · c/100 km = cada 100 km recorridos · clic en una fila para filtrar</p>
+    <div class="tw"><table id="tInc"></table></div>
+  </div>
+
   <h2 class="sec">Repartos</h2>
   <div class="card">
     <h3>Consumo y gasto por reparto</h3>
@@ -169,6 +177,7 @@ function fechaISO(t) {             // "26/11/2026" o "25/11/2026 13:26:01" -> "2
   const m = String(t || '').match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/);
   return m ? `${m[3]}-${m[2].padStart(2,'0')}-${m[1].padStart(2,'0')}` : '';
 }
+const hms = t => { const m = String(t || '').match(/(\d+):(\d+):(\d+)/); return m ? (+m[1]) * 60 + (+m[2]) + (+m[3]) / 60 : 0; };   // "00:12:30" -> minutos
 const n = v => { const x = typeof v === 'number' ? v : parseFloat(String(v ?? '').replace(',', '.')); return isFinite(x) ? x : 0; };
 
 function prepararDatos(D) {
@@ -208,7 +217,7 @@ function prepararDatos(D) {
       const hmotor = n(r.MotorEncendido_h), hr = n(r.Ralenti_horas);
       return {fecha: f, patente: pat, km: n(r.KmRecorridos), hmotor, hr, hmov: r.EnMovimiento_h != null ? n(r.EnMovimiento_h) : Math.max(0, hmotor - hr),
         excesos: m.ExcesosVelocidad != null ? n(m.ExcesosVelocidad) : n(r.ExcesosVelocidad), frenadas: n(m.FrenadasBruscas), acel: n(m.AceleracionesBruscas),
-        giros: n(m.GirosBruscos), score: m.Puntaje != null ? n(m.Puntaje) : (r.PuntajeGPS != null ? n(r.PuntajeGPS) : NaN), vmax: n(r.VelMax_kmh), viajes: n(r.Viajes)}; })
+        giros: n(m.GirosBruscos), totEv: m.TotalEventos != null ? n(m.TotalEventos) : NaN, tExc: hms(m.TiempoExceso), score: m.Puntaje != null ? n(m.Puntaje) : (r.PuntajeGPS != null ? n(r.PuntajeGPS) : NaN), vmax: n(r.VelMax_kmh), viajes: n(r.Viajes)}; })
     .filter(r => r.fecha && r.patente)
     .map(r => { const pl = choferDe(r.patente, r.fecha), est = pl ? null : choferEstimado(r.patente, r.fecha);
       return {...r, chofer: pl || (est && est !== '(sin chofer)' ? est : null), choferEst: !pl, reparto: repartoDe(r.patente, r.fecha)}; });
@@ -274,7 +283,8 @@ const mins = h => !isFinite(h) ? '–' : `${fmt(h * 60)} min`;   // horas -> "36
 const sum = (a, f) => a.reduce((s, x) => s + (f ? f(x) : x), 0);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const P = () => ({obj: +$('pObj').value || 4.5, lh: +$('pRal').value || 0, precio: +$('pPrecio').value || INFO.precio || 0});
-let orden = {tVeh: {k: 'pkm', asc: false}, tCho: null};   // ranking: completos, parciales y en evaluación (clic en un título para reordenar)
+let orden = {tVeh: {k: 'pkm', asc: false}, tCho: null, tInc: {k: 'inc', asc: false}};
+let INC_VISTA = 'patente';   // ranking: completos, parciales y en evaluación (clic en un título para reordenar)
 
 /* ============================== filtros ============================== */
 function llenarFiltros() {
@@ -303,6 +313,7 @@ function aplicarRapido(r) {
   render();
 }
 document.querySelectorAll('#rapidos button').forEach(b => b.onclick = () => aplicarRapido(b.dataset.r));
+document.querySelectorAll('#incVista button').forEach(b => b.onclick = () => { INC_VISTA = b.dataset.v; FIL.tInc = {}; document.querySelectorAll('#incVista button').forEach(x => x.classList.toggle('on', x === b)); render(); });
 ['fDesde','fHasta'].forEach(id => $(id).addEventListener('change', () => { document.querySelectorAll('#rapidos button').forEach(x => x.classList.remove('on')); render(); }));
 ['fVeh','fCho','fRep','pObj','pRal','pPrecio'].forEach(id => $(id).addEventListener('input', render));
 $('limpiar').onclick = () => { Object.keys(FIL).forEach(k => FIL[k] = {}); $('fVeh').value = ''; $('fCho').value = ''; $('fRep').value = ''; aplicarRapido('mes'); };
@@ -324,10 +335,11 @@ function periodoAnterior(desde, hasta) {
 /* ============================== cálculos ============================== */
 function agrupar(regs, clave) {
   const m = {};
-  const nuevo = k => m[k] ||= {k, km:0, hmov:0, hr:0, hmotor:0, dias:new Set(), ex:0, fr:0, ac:0, gi:0, sk:0, skm:0, vmax:0, litros:0, importe:0, kmT:0, litT:0, kmTgps:0, ncargas:0, conGps:false, kmCargasDias:0, otros:{}, kmE:0, litE:0, impE:0, litGps:0, litRef:0, dEst:new Set()};
+  const nuevo = k => m[k] ||= {k, km:0, hmov:0, hr:0, hmotor:0, dias:new Set(), ex:0, fr:0, ac:0, gi:0, inc:0, tExc:0, sk:0, skm:0, vmax:0, litros:0, importe:0, kmT:0, litT:0, kmTgps:0, ncargas:0, conGps:false, kmCargasDias:0, otros:{}, kmE:0, litE:0, impE:0, litGps:0, litRef:0, dEst:new Set()};
   regs.forEach(r => { const o = nuevo(r[clave]);
     o.conGps = true; o.km += r.km; o.hmov += r.hmov; o.hr += r.hr; o.hmotor += r.hmotor; o.ex += r.excesos; o.vmax = Math.max(o.vmax, r.vmax);
-    o.fr += r.frenadas || 0; o.ac += r.acel || 0; o.gi += r.giros || 0;
+    o.fr += r.frenadas || 0; o.ac += r.acel || 0; o.gi += r.giros || 0; o.tExc += r.tExc || 0;
+    o.inc += isFinite(r.totEv) ? r.totEv : (r.excesos || 0) + (r.frenadas || 0) + (r.acel || 0) + (r.giros || 0);
     if (r.litEst > 0) { o.kmE += r.km; o.litE += r.litEst; o.impE += r.impEst;
       o.litRef += r.km / (KML_VEH[r.patente] || r.kmlEst); }   // lo que habría gastado al rendimiento promedio de ese camión
     if (isFinite(r.score) && r.km > 0) { o.sk += r.score * r.km; o.skm += r.km; }
@@ -350,7 +362,7 @@ function agrupar(regs, clave) {
     o.kmlEstimado = clave === 'patente' && !isFinite(kmlGps) && isFinite(kml);
     return {...o, nd, kml, kmd: nd ? o.km / nd : NaN, hm: nd ? hm / nd : NaN, hrd: nd ? o.hr / nd : NaN, ralMin: nd ? o.hr / nd * 60 : NaN,
       ralPct: hm ? o.hr / hm * 100 : NaN, ex100: o.km > 20 ? o.ex / o.km * 100 : NaN,
-      fr100: o.km > 20 ? o.fr / o.km * 100 : NaN, ac100: o.km > 20 ? o.ac / o.km * 100 : NaN, scoreGps: o.skm ? o.sk / o.skm : NaN,
+      fr100: o.km > 20 ? o.fr / o.km * 100 : NaN, inc100: o.km > 20 ? o.inc / o.km * 100 : NaN, ac100: o.km > 20 ? o.ac / o.km * 100 : NaN, scoreGps: o.skm ? o.sk / o.skm : NaN,
       pkm: clave === 'chofer' || clave === 'reparto' ? (o.kmE ? o.impE / o.kmE : NaN) : isFinite(kml) ? precio / kml : NaN, precio,
       efic: o.litE > 0 && o.litRef > 0 ? o.litRef / o.litE : NaN, ahorroL: o.litRef - o.litE,
       principal: Object.entries(o.otros).sort((a, b) => b[1] - a[1]).map(x => x[0])}; });
@@ -468,7 +480,7 @@ function render() {
   const act = [$('fVeh').value && 'Vehículo: ' + $('fVeh').value, $('fCho').value && 'Chofer: ' + $('fCho').value].filter(Boolean);
   $('activos').textContent = act.length ? 'Filtrando por → ' + act.join(' · ') : '';
   if (!regs.length && !regs.cargas.length) {
-    ['kpis','alertas','tVeh','gKm','gMotor','tRep','tCho','gTend'].forEach(id => $(id).innerHTML = '<div class="vacio">Sin datos para estos filtros</div>'); $('premio').innerHTML = '';
+    ['kpis','alertas','tVeh','gKm','gMotor','tInc','tRep','tCho','gTend'].forEach(id => $(id).innerHTML = '<div class="vacio">Sin datos para estos filtros</div>'); $('premio').innerHTML = '';
     return;
   }
   const T = totales(regs), A = totales(ant), F = totales(flota);
@@ -571,6 +583,27 @@ function render() {
     if (VM.length) motor('gMotor', VM.slice().sort((a, b) => b.hm - a.hm)); else $('gMotor').innerHTML = '<div class="vacio">Sin datos de motor</div>';
   }
 
+  /* ---- incidentes ---- */
+  const I = agrupar(regs, INC_VISTA).filter(o => o.k && o.k !== 'null' && o.km > 0);
+  const fdI = s => s ? s.split('-').reverse().join('/') : '';
+  const chipN = (v, malo) => !v ? '0' : `<span class="chip ${malo ? 'bad' : 'warn'}">${fmt(v)}</span>`;
+  tabla('tInc', [
+    {k:'k', t: INC_VISTA === 'patente' ? 'Vehículo' : INC_VISTA === 'chofer' ? 'Chofer' : 'Día', l:1, f:v => `<b>${esc(INC_VISTA === 'fecha' ? fdI(v) : v)}</b>`},
+    {k:'km', t:'Km', f:v => fmt(v)},
+    {k:'ex', t:'Excesos de velocidad', f:(v, o) => chipN(v, o.ex100 > 5)},
+    {k:'tExc', t:'Tiempo en exceso', f:v => v >= 0.5 ? mins(v / 60) : '–'},
+    {k:'ac', t:'Aceleraciones bruscas', f:(v, o) => chipN(v, o.ac100 > 30)},
+    {k:'fr', t:'Frenadas bruscas', f:(v, o) => chipN(v, o.fr100 > 10)},
+    {k:'gi', t:'Giros bruscos', f:v => chipN(v, false)},
+    {k:'inc', t:'Total incidentes', f:v => `<b>${fmt(v)}</b>`},
+    {k:'inc100', t:'Incidentes c/100 km', f:v => isFinite(v) ? `<span class="chip ${v > 60 ? 'bad' : v > 30 ? 'warn' : 'ok'}">${fmt(v, 1)}</span>` : '–'},
+    {k:'scoreGps', t:'Puntaje YPF', f:v => isFinite(v) ? `<b style="color:${v >= 80 ? 'var(--ok)' : v >= 65 ? 'var(--warn)' : 'var(--bad)'}">${fmt(v)}</b>` : '–'},
+    {k:'principal', t: INC_VISTA === 'patente' ? 'Chofer principal' : 'Vehículos', l:1, f:v => `<span style="color:var(--muted)">${esc(v.slice(0, 3).join(', ') || '–')}</span>`},
+  ], I, o => INC_VISTA === 'patente' ? o.k === $('fVeh').value : INC_VISTA === 'chofer' ? o.k === $('fCho').value : false,
+     o => { if (INC_VISTA === 'patente') { $('fVeh').value = $('fVeh').value === o.k ? '' : o.k; render(); }
+            else if (INC_VISTA === 'chofer') { $('fCho').value = $('fCho').value === o.k ? '' : o.k; render(); }
+            else { $('fDesde').value = $('fHasta').value = o.k; document.querySelectorAll('#rapidos button').forEach(x => x.classList.remove('on')); render(); } });
+
   /* ---- repartos ---- */
   const R = agrupar(regs, 'reparto').filter(o => o.k && o.k !== 'null');
   R.forEach(o => { o.ralCosto = o.hr * p.lh * p.precio; o.moviles = Object.keys(o.otros); });
@@ -611,6 +644,7 @@ function render() {
     {k:'litTr', t:'Litros medidos', f:v => v ? fmt(v) : '–'},
     {k:'litros', t:'Litros cargados', f:(v, o) => v ? `${fmt(v)} <span style="color:var(--muted);font-size:11px">(${o.ncargas})</span>` : '–'},
     {k:'ralMin', t:'Ralentí min/día', f:(v, o) => isFinite(v) ? `<span class="chip ${o.ralPct > 30 ? 'bad' : o.ralPct > 18 ? 'warn' : 'ok'}" title="${fmt(o.ralPct)}% del tiempo de motor">${fmt(v)} min · ${fmt(o.ralPct)}%</span>` : '–'},
+    {k:'inc100', t:'Incidentes c/100 km', f:(v, o) => o.km ? `<span title="${fmt(o.inc)} incidentes en ${fmt(o.km)} km">${fmt(v, 1)}</span>` : '–'},
     {k:'ex100', t:'Excesos c/100 km', f:(v, o) => o.km ? `<span title="${fmt(o.ex)} excesos en ${fmt(o.km)} km">${fmt(v, 1)}</span>` : '–'},
     {k:'scoreGps', t:'Centro Monit.', f:v => isFinite(v) ? fmt(v) : '–'},
     {k:'km', t:'Km', f:(v, o) => o.km ? fmt(v) : '<span style="color:var(--muted)" title="El móvil no está en el Centro de Monitoreo">sin GPS</span>'},
