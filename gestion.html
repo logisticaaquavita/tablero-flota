@@ -195,7 +195,11 @@ const n = v => { const x = typeof v === 'number' ? v : parseFloat(String(v ?? ''
 
 function prepararDatos(D) {
   const F = D.fuentes || {};
-  const rec = (F['Reportes · Distancia diaria'] || []).length ? F['Reportes · Distancia diaria'] : (F['Centro de Monitoreo · Recorridos diarios'] || []);
+  // Km, motor y ralentí: reporte Distancia recorrida de YPF; si un vehículo no figura ese día en el reporte
+  // (por ejemplo uno recién instalado, como AD518AU), se completa con las lecturas en vivo que guarda el bot.
+  const repDist = F['Reportes · Distancia diaria'] || [];
+  const enRep = new Set(repDist.map(r => fechaISO(r.Fecha) + '|' + String(r.Patente).toUpperCase()));
+  const rec = repDist.concat((F['Centro de Monitoreo · Recorridos diarios'] || []).filter(r => !enRep.has(fechaISO(r.Fecha) + '|' + String(r.Patente).toUpperCase())));
   const man = {};
   (F['Reportes · Manejo diario'] || []).forEach(m => { man[fechaISO(m.Fecha) + '|' + String(m.Patente).toUpperCase()] = m; });
   const cons = F['YPF en Ruta · Consumos'] || [];

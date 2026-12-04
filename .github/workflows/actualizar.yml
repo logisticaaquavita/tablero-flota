@@ -49,7 +49,6 @@ jobs:
         env:
           CLAVE_ESTADO: ${{ secrets.CLAVE_ESTADO }}
           WEB_CLAVE: ${{ secrets.WEB_CLAVE }}
-          DIAGNOSTICO_REPORTES: "1"   # temporal
         run: python nube.py
 
       - name: Publicar

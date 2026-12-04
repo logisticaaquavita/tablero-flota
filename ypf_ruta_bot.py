@@ -889,6 +889,7 @@ CONSULTAS = [  # clave, nombre que ve el usuario, cada cuántas horas como máxi
     ("vivo", "Centro de Monitoreo · posición y estado en vivo", 1),
     ("distancia", "Centro de Monitoreo · reporte Distancia recorrida (km, motor, ralentí)", 2),
     ("manejo", "Centro de Monitoreo · Perfil de conducción (excesos, frenadas, aceleraciones, giros)", 2),
+    ("alertas", "Centro de Monitoreo · Alertas del Monitor (baches, excesos, frenadas y demás eventos)", 2),
     ("planilla", "Planilla de Salidas Diarias (chofer y reparto de cada móvil)", 24),
     ("cargas", "YPF en Ruta · Suministro (cargas de combustible: litros y $)", 2),
     ("tarjetas", "YPF en Ruta · Tarjetas (patente de cada tarjeta)", 26),
@@ -1252,6 +1253,89 @@ def actualizar_reportes(driver):
     return dist, man
 
 
+# ------------------------------------------------- Alertas del Centro de Monitoreo (pantalla Monitor)
+URL_MONITOR = "https://monitoreoruta.com/Gates/Index/es?code=2"
+ARCHIVO_ALERTAS = DIR_CAPTURA / "alertas.json"
+DIAS_ALERTAS = 90
+
+JS_ALERTAS = r"""
+const [base, headers, cb] = arguments;
+(async () => {
+  try {
+    let items = [], total = null, pagina = 0;
+    while (pagina < 60) {
+      const u = base.replace(/page=\d+/, 'page=' + pagina).replace(/pageSize=\d+/, 'pageSize=100');
+      const r = await fetch(u, {headers, credentials: 'include'}).then(x => x.json());
+      const v = (r && r.value) || {};
+      const it = v.items || [];
+      total = v.total;
+      items = items.concat(it);
+      if (!it.length || items.length >= (total || 0)) break;
+      pagina++;
+    }
+    cb({items, total});
+  } catch (e) { cb({error: String(e)}); }
+})();
+"""
+
+
+def _txt_idioma(v):
+    return (v.get("es") or v.get("en") or "") if isinstance(v, dict) else str(v or "")
+
+
+def leer_alertas(driver):
+    """Lee las alertas de la pantalla Monitor (tipo, vehículo, hora, velocidad) y las suma al historial."""
+    driver.get_log("performance")
+    driver.get(URL_MONITOR)
+    time.sleep(15)
+    base, headers = None, {}
+    for ent in driver.get_log("performance"):
+        m = json.loads(ent["message"])["message"]
+        if m.get("method") == "Network.requestWillBeSent":
+            rq = m["params"]["request"]
+            if "monitor-unit-alerts-with-alias" in rq["url"] and rq.get("method", "GET") == "GET":
+                base = rq["url"]
+                headers = {k: v for k, v in rq.get("headers", {}).items() if k.lower() in ("authorization", "accept", "x-requested-with") or k.lower().startswith("x-")}
+    if not base:
+        raise RuntimeError("la pantalla Monitor no pidió las alertas")
+    driver.set_script_timeout(180)
+    r = driver.execute_async_script(JS_ALERTAS, base, headers)
+    if not r or r.get("error"):
+        raise RuntimeError(f"alertas: {r.get('error') if r else 'sin respuesta'}")
+    hist = _leer_json(ARCHIVO_ALERTAS, {})
+    nuevas = 0
+    for a in r["items"]:
+        f = a.get("generate_time") or a.get("gps_message_time") or ""
+        clave = f"{a.get('unit_imei')}|{a.get('alert_id')}|{f}|{a.get('sequence')}"
+        if clave in hist:
+            continue
+        hist[clave] = {
+            "Fecha": f, "Patente": (a.get("automotor_plate") or a.get("unit_alias") or "").strip().upper(),
+            "AlertaId": a.get("alert_id"), "Tipo": _txt_idioma(a.get("alert_type_string")) or a.get("alert_alias") or "",
+            "Mensaje": _txt_idioma(a.get("message"))[:160], "Velocidad": a.get("speed"),
+            "Prioridad": a.get("priority"), "Conductor": (a.get("driver_full_name") or "").strip(),
+            "Lat": a.get("latitude"), "Lon": a.get("longitude"), "Zona": a.get("zone_name"),
+        }
+        nuevas += 1
+    # se guardan los últimos DIAS_ALERTAS días
+    from datetime import timedelta
+    limite = (datetime.now() - timedelta(days=DIAS_ALERTAS)).isoformat()
+    hist = {k: v for k, v in hist.items() if str(v.get("Fecha", ""))[:19] >= limite[:19] or not v.get("Fecha")}
+    ARCHIVO_ALERTAS.write_text(json.dumps(hist, ensure_ascii=False), encoding="utf-8")
+    from collections import Counter
+    tipos = Counter(v["Tipo"] for v in hist.values())
+    log(f"  Alertas: {len(r['items'])} en pantalla (total {r.get('total')}) · {nuevas} nuevas · {len(hist)} guardadas · tipos: "
+        + ", ".join(f"{t} ({n})" for t, n in tipos.most_common(25)))
+    vel = {}
+    for v in hist.values():
+        if v.get("Velocidad") not in (None, ""):
+            vel.setdefault(v["Tipo"], []).append(float(v["Velocidad"]))
+    for t, l in vel.items():
+        log(f"  Alertas · {t}: velocidades {min(l):.0f}–{max(l):.0f} km/h")
+    marcar("alertas", True, f"{len(r['items'])} alertas leídas · {nuevas} nuevas · {len(hist)} guardadas")
+    return hist
+
+
 # ------------------------------------------------- Planilla de Salidas Diarias (Google Sheets)
 PLANILLA_CSV = os.getenv(
     "PLANILLA_SALIDAS_CSV",
@@ -1419,6 +1503,11 @@ def capturar_extras(driver, url_vivo):
             if est.get(k, {}).get("intento", "") < datetime.now().isoformat(timespec="seconds")[:16]:
                 marcar(k, False, err)
     try:
+        leer_alertas(driver)
+    except Exception as e:
+        log(f"  Alertas del Monitor: FALLÓ ({str(e).splitlines()[0][:150]})")
+        marcar("alertas", False, str(e).splitlines()[0][:150])
+    try:
         salidas, _ = actualizar_planilla()
         from datetime import date
         ult = max(salidas) if salidas else None
@@ -1494,6 +1583,9 @@ def capturar_extras(driver, url_vivo):
         extras["Reportes · Distancia diaria"] = list(dist.values())
     if man:
         extras["Reportes · Manejo diario"] = [v for v in man.values() if v.get("Patente") != "-"]
+    al = _leer_json(ARCHIVO_ALERTAS, {})
+    if al:
+        extras["Centro de Monitoreo · Alertas"] = list(al.values())
     if consumos:
         extras["YPF en Ruta · Consumos"] = consumos
     if tarjetas.get("filas"):
@@ -1533,6 +1625,9 @@ def cargar_extras_guardados():
         extras["Reportes · Distancia diaria"] = list(d.values())
     if m:
         extras["Reportes · Manejo diario"] = [v for v in m.values() if v.get("Patente") != "-"]
+    al = _leer_json(ARCHIVO_ALERTAS, {})
+    if al:
+        extras["Centro de Monitoreo · Alertas"] = list(al.values())
     if c:
         extras["YPF en Ruta · Consumos"] = c
     if t:
