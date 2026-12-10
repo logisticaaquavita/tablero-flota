@@ -1,15 +1,24 @@
 name: Actualizar tablero
 
+# Desde el 10/12/2026 el bot trabaja en TURNOS largos: cada corrida entra una vez a YPF y se queda
+# consultando y publicando durante 5 h 40 min (GitHub corta los trabajos a las 6 h).
+# Tres cosas arrancan turnos, y con una sola que funcione alcanza:
+#   1. Cada turno, al terminar, pide el siguiente (workflow_dispatch).
+#   2. El horario programado: cada 20 minutos (si GitHub lo dispara).
+#   3. Un push a main (para tomar cambios de código).
+# Como hay un solo grupo de concurrencia, los pedidos de más no corren en paralelo: quedan UNO en
+# cola esperando y arranca apenas termina el turno actual. Así nunca se corta la cadena.
+
 on:
   schedule:
-    - cron: "*/5 * * * *"    # cada 5 minutos (GitHub a veces lo demora unos minutos)
-  workflow_dispatch:           # botón "Run workflow" para correrlo a mano
+    - cron: "*/20 * * * *"
+  workflow_dispatch:
   push:
-    branches: [main]           # cuando publicás un cambio, se actualiza enseguida
+    branches: [main]
 
 permissions:
   contents: write
-  actions: write   # para programar la próxima corrida
+  actions: write   # para pedir el próximo turno
 
 concurrency:
   group: actualizar-tablero
@@ -18,13 +27,10 @@ concurrency:
 jobs:
   actualizar:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 358
     env:
       TZ: America/Argentina/Buenos_Aires
     steps:
-      - name: Hora de inicio
-        run: echo "INICIO=$(date +%s)" >> "$GITHUB_ENV"
-
       - uses: actions/checkout@v4
 
       - name: Traer lo publicado (estado y página)
@@ -45,40 +51,22 @@ jobs:
           CONFIG_ENV: ${{ secrets.CONFIG_ENV }}
         run: printf '%s\n' "$CONFIG_ENV" > config.env
 
-      - name: Correr el bot
+      - name: Turno del bot (5 h 40 min; publica cada 5 min)
         env:
           CLAVE_ESTADO: ${{ secrets.CLAVE_ESTADO }}
           WEB_CLAVE: ${{ secrets.WEB_CLAVE }}
-        run: python nube.py
+          GH_PUSH_TOKEN: ${{ github.token }}
+        run: python nube.py --turno
 
-      - name: Publicar
-        run: |
-          cd publicado
-          rm -rf .git
-          git init -q -b gh-pages
-          git config user.name "bot-tablero"
-          git config user.email "bot-tablero@users.noreply.github.com"
-          git add -A
-          git commit -q -m "Actualización $(date '+%d/%m/%Y %H:%M')"
-          git push -q --force "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" gh-pages
-
-      # GitHub a veces no dispara el horario programado (o lo atrasa mucho): cada corrida deja
-      # programada la siguiente para 5 minutos después de haber empezado. El "cron" queda de respaldo.
-      - name: Programar la próxima actualización
+      # Siempre se pide el próximo turno, pase lo que pase con este. Si ya hay uno en cola, GitHub
+      # se queda con uno solo; no hay que revisar nada (revisar fue lo que cortaba la cadena antes).
+      - name: Pedir el próximo turno
         if: always() && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          espera=$(( 300 - ($(date +%s) - INICIO) ))
-          if [ "$espera" -gt 0 ]; then sleep "$espera"; fi
-          ahora=$(date -u +%s)
-          # GitHub a veces deja una corrida "en cola" para siempre, sin trabajos (pasó el 07/12/2026 y frenó
-          # la cadena 3 días). Solo cuentan las que entraron en cola hace menos de 15 minutos.
-          otras=$(gh api "repos/${{ github.repository }}/actions/workflows/actualizar.yml/runs?per_page=30" \
-            --jq "[.workflow_runs[] | select(.id != ${{ github.run_id }} and (.status==\"queued\" or .status==\"in_progress\" or .status==\"pending\" or .status==\"waiting\")) | select(($ahora - (.created_at | fromdateiso8601)) <= 900)] | length")
-          if [ "$otras" -eq 0 ]; then
-            gh api -X POST "repos/${{ github.repository }}/actions/workflows/actualizar.yml/dispatches" -f ref=main
-            echo "Próxima actualización programada"
-          else
-            echo "Ya hay otra corrida en cola: no se programa otra"
-          fi
+          for i in 1 2 3 4 5; do
+            gh api -X POST "repos/${{ github.repository }}/actions/workflows/actualizar.yml/dispatches" -f ref=main && { echo "Próximo turno pedido"; exit 0; }
+            sleep 20
+          done
+          echo "No se pudo pedir el próximo turno; queda el horario programado"
