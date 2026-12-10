@@ -624,7 +624,8 @@ function render() {
 
   /* ---- alertas de YPF (Monitor) ---- */
   const vF = $('fVeh').value, cF = $('fCho').value, rF = $('fRep').value;
-  const AL = ALERTAS.filter(a => a.fecha >= desde && a.fecha <= hasta && (!vF || a.patente === vF) && (!cF || a.chofer === cF) && (!rF || a.reparto === rF));
+  // "Vehículo encendido / apagado" no son incidentes de manejo: no se cuentan en este cuadro
+  const AL = ALERTAS.filter(a => !/veh[ií]culo (encendido|apagado)/i.test(a.tipo)).filter(a => a.fecha >= desde && a.fecha <= hasta && (!vF || a.patente === vF) && (!cF || a.chofer === cF) && (!rF || a.reparto === rF));
   const tiposTop = Object.entries(AL.reduce((m, a) => (m[a.tipo] = (m[a.tipo] || 0) + 1, m), {})).sort((a, b) => b[1] - a[1])
     .map(x => x[0]).filter(t => !/velocidad|exceso|speed/i.test(t) && !/bache|pothole|bump/i.test(t)).slice(0, 6);
   const grupos = {};
