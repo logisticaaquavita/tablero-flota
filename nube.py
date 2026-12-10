@@ -303,6 +303,24 @@ def hay_codigo_nuevo():
         return False
 
 
+def pedir_proximo_turno():
+    """Deja pedido el próximo turno: queda en cola (mismo grupo de concurrencia) y arranca apenas termina este,
+    aunque este se corte de golpe sin llegar a pedirlo al final."""
+    import urllib.request
+    token, repo = os.getenv("GH_PUSH_TOKEN", ""), os.getenv("GITHUB_REPOSITORY", "")
+    if not token or not repo:
+        return False
+    req = urllib.request.Request(f"https://api.github.com/repos/{repo}/actions/workflows/actualizar.yml/dispatches",
+                                 data=b'{"ref":"main"}', method="POST",
+                                 headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return r.status == 204
+    except Exception as e:
+        print(f"[{_hora()}] No se pudo pedir el próximo turno: {e}", flush=True)
+        return False
+
+
 def turno():
     import signal
     import time
@@ -338,6 +356,7 @@ def turno():
 
     arrancar()
     ultima_pub, ultimo_cambio_datos, firma_datos = 0, time.time(), None
+    proximo_pedido = False
     motivo = "fin del turno"
     try:
         while True:
@@ -362,6 +381,9 @@ def turno():
                 try:
                     if preparar_publicacion(clave_estado, clave_web) and subir_a_github():
                         print(f"[{_hora()}] Publicado", flush=True)
+                        if not proximo_pedido and pedir_proximo_turno():
+                            proximo_pedido = True
+                            print(f"[{_hora()}] Próximo turno pedido: queda en cola hasta que termine este", flush=True)
                 except Exception as e:
                     print(f"[{_hora()}] Error al publicar: {e}", flush=True)
                 if hay_codigo_nuevo():
