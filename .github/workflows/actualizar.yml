@@ -71,8 +71,11 @@ jobs:
         run: |
           espera=$(( 300 - ($(date +%s) - INICIO) ))
           if [ "$espera" -gt 0 ]; then sleep "$espera"; fi
-          otras=$(gh api "repos/${{ github.repository }}/actions/workflows/actualizar.yml/runs?per_page=20" \
-            --jq '[.workflow_runs[] | select(.id != ${{ github.run_id }} and (.status=="queued" or .status=="in_progress" or .status=="pending" or .status=="waiting"))] | length')
+          ahora=$(date -u +%s)
+          # GitHub a veces deja una corrida "en cola" para siempre, sin trabajos (pasó el 07/12/2026 y frenó
+          # la cadena 3 días). Solo cuentan las que entraron en cola hace menos de 15 minutos.
+          otras=$(gh api "repos/${{ github.repository }}/actions/workflows/actualizar.yml/runs?per_page=30" \
+            --jq "[.workflow_runs[] | select(.id != ${{ github.run_id }} and (.status==\"queued\" or .status==\"in_progress\" or .status==\"pending\" or .status==\"waiting\")) | select(($ahora - (.created_at | fromdateiso8601)) <= 900)] | length")
           if [ "$otras" -eq 0 ]; then
             gh api -X POST "repos/${{ github.repository }}/actions/workflows/actualizar.yml/dispatches" -f ref=main
             echo "Próxima actualización programada"
