@@ -1,0 +1,911 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gestión de Flota · Aqua Vita</title>
+<style>
+  :root{--bg:#f2f5f8;--card:#fff;--ink:#132230;--muted:#6a7b8c;--line:#e3e9ef;--accent:#0a6fb5;
+        --ok:#1f9d74;--warn:#e19a2b;--bad:#d64545;--okbg:#e2f5ee;--warnbg:#fdf1dc;--badbg:#fbe3e3}
+  *{box-sizing:border-box}
+  body{margin:0;font-family:"Segoe UI",system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+  header{background:linear-gradient(90deg,#03396c,#0a6fb5);color:#fff;padding:14px 28px}
+  header h1{margin:0;font-size:20px}
+  header small{opacity:.85}
+  .demo{background:#fff4d6;color:#7a5a00;text-align:center;font-size:13px;padding:6px}
+  .filtros{position:sticky;top:0;z-index:5;background:#fff;border-bottom:1px solid var(--line);padding:10px 28px;display:flex;flex-wrap:wrap;gap:14px;align-items:flex-end;box-shadow:0 2px 6px rgba(0,0,0,.04)}
+  .filtros label{display:flex;flex-direction:column;gap:3px;font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+  .filtros select,.filtros input{font:inherit;font-size:14px;padding:6px 9px;border:1px solid var(--line);border-radius:8px;background:#fff;color:var(--ink)}
+  .filtros input[type=number]{width:80px}
+  .rapidos{display:flex;gap:4px}
+  .rapidos button{font:inherit;font-size:13px;border:1px solid var(--line);background:#fff;padding:6px 10px;border-radius:16px;cursor:pointer;color:var(--ink)}
+  .rapidos button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+  .limpiar{font:inherit;font-size:13px;border:0;background:none;color:var(--accent);cursor:pointer;padding:6px 4px}
+  .activos{font-size:12px;color:var(--muted);padding:6px 28px 0}
+  main{max-width:1500px;margin:0 auto;padding:10px 28px 30px}
+  h2.sec{font-size:13px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin:20px 0 10px}
+  .kpis{display:grid;grid-template-columns:repeat(6,1fr);gap:12px}
+  @media(max-width:1200px){.kpis{grid-template-columns:repeat(3,1fr)}}
+  .kpi{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+  .kpi .t{font-size:12px;color:var(--muted)}
+  .kpi .v{font-size:28px;font-weight:650;margin:4px 0 2px;font-variant-numeric:tabular-nums}
+  .kpi .v small{font-size:14px;font-weight:500;color:var(--muted)}
+  .delta{font-size:12px;font-weight:600}
+  .delta.up{color:var(--ok)}.delta.down{color:var(--bad)}.delta.eq{color:var(--muted)}
+  .alertas{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+  @media(max-width:1200px){.alertas{grid-template-columns:repeat(2,1fr)}}
+  .alerta{background:var(--card);border:1px solid var(--line);border-left:5px solid var(--bad);border-radius:10px;padding:12px 14px}
+  .alerta.warn{border-left-color:var(--warn)}.alerta.ok{border-left-color:var(--ok)}
+  .alerta .q{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+  .alerta .m{font-size:15px;font-weight:600;margin:4px 0}
+  .alerta .d{font-size:13px;color:var(--muted)}
+  .alerta .a{font-size:12px;margin-top:6px;color:var(--accent);font-weight:600}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+  @media(max-width:1100px){.grid2{grid-template-columns:1fr}}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px 18px}
+  .card h3{margin:0 0 2px;font-size:15px}
+  .card .sub{margin:0 0 12px;font-size:12px;color:var(--muted)}
+  .tw{overflow-x:auto}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th{font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);text-align:right;padding:8px;border-bottom:1px solid var(--line);font-weight:600;cursor:pointer;user-select:none;white-space:nowrap}
+  th:first-child,td:first-child,th.l,td.l{text-align:left}
+  td{padding:9px 8px;border-bottom:1px solid var(--line);text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+  tbody tr{cursor:pointer}
+  tbody tr:hover td{background:#f6f9fc}
+  tr.sel td{background:#eaf3fb}
+  .sem{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;vertical-align:middle}
+  .chip{display:inline-block;padding:2px 8px;border-radius:10px;font-size:12px;font-weight:600}
+  .chip.ok{background:var(--okbg);color:#16704f}.chip.warn{background:var(--warnbg);color:#8a5a0b}.chip.bad{background:var(--badbg);color:#a12f2f}
+  .score{display:inline-flex;align-items:center;gap:8px}
+  .bar{width:90px;height:8px;background:#edf1f5;border-radius:4px;overflow:hidden}
+  .bar i{display:block;height:100%}
+  .legend{display:flex;gap:16px;font-size:12px;color:var(--muted);margin-bottom:6px}
+  .legend span::before{content:"";display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px;background:var(--c)}
+  tr.filtro th{padding:4px 4px 8px;cursor:default;border-bottom:1px solid var(--line)}
+  tr.filtro select{width:100%;min-width:70px;max-width:170px;font:inherit;font-size:12px;padding:4px 4px;border:1px solid var(--line);border-radius:6px;font-weight:400;text-transform:none;letter-spacing:0;color:var(--ink);background:#fff;cursor:pointer}
+  tr.filtro select.on{border-color:var(--accent);background:#eaf3fb;font-weight:600}
+  .cuenta b{color:var(--accent)}
+  .cuenta{font-size:11px;color:var(--muted);margin-top:6px}
+  .consultas{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+  @media(max-width:1100px){.consultas{grid-template-columns:1fr}}
+  .cons{display:flex;gap:10px;align-items:flex-start;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:13px}
+  .luz{flex:none;width:16px;height:16px;border-radius:50%;margin-top:2px;box-shadow:inset 0 -2px 3px #0003}
+  .luz.verde{background:#1f9d74}.luz.roja{background:#d64545}.luz.gris{background:#b7c1cb}
+  .cons .d{font-size:12px;color:var(--muted);margin-top:2px}
+  .semcard{float:right;font-size:12px;font-weight:600;padding:3px 10px;border-radius:12px;display:inline-flex;gap:6px;align-items:center;cursor:help}
+  .semcard.verde{background:var(--okbg);color:#16704f}.semcard.roja{background:var(--badbg);color:#a12f2f}
+  .semcard i{width:10px;height:10px;border-radius:50%;display:inline-block}
+  .semcard.verde i{background:#1f9d74}.semcard.roja i{background:#d64545}
+  .vacio{padding:24px;text-align:center;color:var(--muted);font-size:14px}
+  .nota{font-size:11px;color:var(--muted);margin-top:8px}
+  svg text{font-family:inherit}
+</style>
+<script src="nube.js"></script>
+<style>
+header.marca{display:flex;align-items:center;gap:16px}
+header.marca .logo{height:58px;background:#fff;border-radius:12px;padding:4px 10px;box-shadow:0 2px 8px #0003}
+@media(max-width:600px){header.marca .logo{height:42px}}
+.ahora .kpi .v{font-size:28px}
+.estado-dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px;vertical-align:middle}
+</style>
+</head>
+<body>
+<header class="marca"><img class="logo" src="data:image/png;base64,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" alt="Aqua Vita"><div><h1>Gestión de Flota</h1><small>Aqua Vita · Logística · datos de YPF Ruta (Centro de Monitoreo + YPF en Ruta)</small></div></header>
+<div class="demo" id="estado">Cargando datos…</div>
+
+<div class="filtros">
+  <label>Período
+    <div class="rapidos" id="rapidos">
+      <button data-r="hoy">● Hoy</button><button data-r="7">7 días</button><button data-r="mes" class="on">Este mes</button><button data-r="mesant">Mes anterior</button><button data-r="90">90 días</button>
+    </div>
+  </label>
+  <label>Desde <input type="date" id="fDesde"></label>
+  <label>Hasta <input type="date" id="fHasta"></label>
+  <label>Vehículo <select id="fVeh"></select></label>
+  <label>Chofer <select id="fCho"></select></label>
+  <label>Reparto <select id="fRep"></select></label>
+  <label>Objetivo km/L <input type="number" id="pObj" step="0.1" value="4.5"></label>
+  <label>Litros/h en ralentí <input type="number" id="pRal" step="0.1" value="2.5"></label>
+  <label>Precio litro $ <input type="number" id="pPrecio" step="10" placeholder="promedio real"></label>
+  <button class="limpiar" id="limpiar">Limpiar filtros</button>
+</div>
+<div class="activos" id="activos"></div>
+
+<main>
+  <h2 class="sec">¿El bot pudo consultar todo? · semáforo de cada fuente de datos</h2>
+  <div class="consultas" id="consultas"></div>
+  <section id="secAhora" style="display:none">
+    <h2 class="sec">Ahora · estado de la flota</h2>
+    <div class="kpis ahora" id="kAhora"></div>
+    <div class="card">
+      <h3><span class="semcard" data-nec="vivo"></span>Cada vehículo en este momento</h3>
+      <p class="sub" id="subAhora"></p>
+      <div class="tw"><table id="tAhora"></table></div>
+    </div>
+  </section>
+  <h2 class="sec"><span class="semcard" data-nec="vivo,distancia,manejo,cargas" style="text-transform:none;letter-spacing:0"></span><span id="tResumen">Resumen</span></h2>
+  <div class="kpis" id="kpis"></div>
+
+  <h2 class="sec">Qué atender</h2>
+  <div class="alertas" id="alertas"></div>
+
+  <h2 class="sec">Vehículos</h2>
+  <div class="card">
+    <h3><span class="semcard" data-nec="distancia,manejo,cargas,tarjetas"></span>Tablero por vehículo</h3>
+    <p class="sub">Hacé clic en una fila para filtrar todo el tablero por ese vehículo · clic en los títulos para ordenar · km/L = km del GPS ÷ litros cargados en el período (más preciso en períodos largos) · <span style="color:var(--warn)">*</span> estimado con el odómetro que carga el chofer · “sin GPS”: vehículo que no está en el Centro de Monitoreo</p>
+    <div class="tw"><table id="tVeh"></table></div>
+  </div>
+
+  <div class="grid2" style="margin-top:16px">
+    <div class="card">
+      <h3><span class="semcard" data-nec="distancia"></span>Km por día · promedio de días trabajados</h3>
+      <p class="sub">La línea punteada es el promedio · <span style="color:#e19a2b">naranja</span> más de 10% arriba del promedio · <span style="color:#d64545">rojo</span> más de 30% arriba (más km = más gasto: revisar rutas)</p>
+      <div id="gKm"></div>
+    </div>
+    <div class="card">
+      <h3><span class="semcard" data-nec="distancia"></span>Horas de motor encendido por día</h3>
+      <div class="legend"><span style="--c:#0a6fb5">En movimiento</span><span style="--c:#e19a2b">Ralentí (motor encendido sin circular)</span></div>
+      <div id="gMotor"></div>
+    </div>
+  </div>
+
+  <h2 class="sec">Alertas de YPF (Monitor del Centro de Monitoreo)</h2>
+  <div class="card">
+    <h3><span class="semcard" data-nec="alertas,planilla"></span>Alertas de YPF · baches, excesos de velocidad y demás eventos</h3>
+    <div class="rapidos" id="alVista" style="margin:6px 0 8px"><button data-v="patente" class="on">Por vehículo</button><button data-v="chofer">Por chofer</button><button data-v="fecha">Por día</button><button data-v="tipo">Por tipo de alerta</button></div>
+    <p class="sub" id="subAl">Las alertas que muestra YPF en Monitor, tal cual. Excesos de velocidad según la velocidad registrada: <b>30–70 km/h</b>, <b>70–80 km/h</b> y <b style="color:var(--bad)">más de 80 km/h (muy graves)</b> · clic en una fila para filtrar</p>
+    <div class="tw"><table id="tAl"></table></div>
+    <h3 style="margin-top:18px;font-size:14px">Detalle de cada alerta</h3>
+    <div class="tw"><table id="tAlDet"></table></div>
+  </div>
+
+  <h2 class="sec">Incidentes de manejo</h2>
+  <div class="card">
+    <h3><span class="semcard" data-nec="manejo,distancia,planilla"></span>Incidentes de manejo · mismos eventos que el Perfil de conducción de YPF</h3>
+    <div class="rapidos" id="incVista" style="margin:6px 0 8px"><button data-v="patente" class="on">Por vehículo</button><button data-v="chofer">Por chofer</button><button data-v="fecha">Por día</button></div>
+    <p class="sub">Excesos de velocidad por tramo (velocidad máxima de cada calle o ruta), aceleraciones, frenadas y giros bruscos, tal como los cuenta YPF · c/100 km = cada 100 km recorridos · clic en una fila para filtrar</p>
+    <div class="tw"><table id="tInc"></table></div>
+  </div>
+
+  <h2 class="sec">Repartos</h2>
+  <div class="card">
+    <h3><span class="semcard" data-nec="planilla,distancia,cargas"></span>Consumo y gasto por reparto</h3>
+    <p class="sub" id="subRep">Cada día se imputa al reparto en el que salió el móvil según la Planilla de Salidas Diarias · clic en una fila para filtrar</p>
+    <div class="tw"><table id="tRep"></table></div>
+  </div>
+
+  <h2 class="sec">Choferes</h2>
+  <div class="card">
+      <h3><span class="semcard" data-nec="planilla,distancia,manejo,cargas"></span>Ranking de choferes · ahorro y manejo</h3>
+      <div id="premio" style="margin:6px 0 10px;padding:10px 12px;border-radius:10px;background:#fff7e0;color:#5c4400;font-size:14px"></div>
+      <p class="sub" id="subCho">Clic en un chofer para filtrar · puntaje de manejo del Centro de Monitoreo (0–100) · excesos, frenadas y aceleraciones bruscas cada 100 km · el chofer de cada día sale de la Planilla de Salidas Diarias</p>
+      <div class="tw"><table id="tCho"></table></div>
+  </div>
+  <div class="card" style="margin-top:16px">
+      <h3><span class="semcard" data-nec="cargas"></span>Evolución del consumo</h3>
+      <p class="sub" id="subTend"></p>
+      <div id="gTend"></div>
+  </div>
+</main>
+
+<script>
+/* =====================================================================
+   DATOS REALES: los genera el bot en datos.js
+   - Centro de Monitoreo · Recorridos diarios: km, horas de motor, ralentí, excesos (por vehículo y día)
+   - YPF en Ruta · Consumos: cargas con litros, $, chofer y tramos de km/L
+   ===================================================================== */
+let ALERTAS = [], CONSULTAS = [], REG = [], CARGAS = [], HOY = new Date(), INFO = {}, VEHINFO = {}, VIVO = [], SALHOY = {}, EN_CURSO = false;
+const iso = d => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+function fechaISO(t) {             // "26/11/2026" o "25/11/2026 13:26:01" -> "2026-11-26"
+  const m = String(t || '').match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+  return m ? `${m[3]}-${m[2].padStart(2,'0')}-${m[1].padStart(2,'0')}` : '';
+}
+const hms = t => { const m = String(t || '').match(/(\d+):(\d+):(\d+)/); return m ? (+m[1]) * 60 + (+m[2]) + (+m[3]) / 60 : 0; };   // "00:12:30" -> minutos
+const n = v => { const x = typeof v === 'number' ? v : parseFloat(String(v ?? '').replace(',', '.')); return isFinite(x) ? x : 0; };
+
+function prepararDatos(D) {
+  const F = D.fuentes || {};
+  // Km, motor y ralentí: reporte Distancia recorrida de YPF; si un vehículo no figura ese día en el reporte
+  // (por ejemplo uno recién instalado, como AD518AU), se completa con las lecturas en vivo que guarda el bot.
+  const repDist = F['Reportes · Distancia diaria'] || [];
+  const enRep = new Set(repDist.map(r => fechaISO(r.Fecha) + '|' + String(r.Patente).toUpperCase()));
+  const rec = repDist.concat((F['Centro de Monitoreo · Recorridos diarios'] || []).filter(r => !enRep.has(fechaISO(r.Fecha) + '|' + String(r.Patente).toUpperCase())));
+  const man = {};
+  (F['Reportes · Manejo diario'] || []).forEach(m => { man[fechaISO(m.Fecha) + '|' + String(m.Patente).toUpperCase()] = m; });
+  const cons = F['YPF en Ruta · Consumos'] || [];
+  CARGAS = cons.map(c => ({fecha: fechaISO(c.Fecha), hora: String(c.Fecha || '').slice(11, 16), patente: String(c.Patente || '').trim().toUpperCase(),
+      chofer: String(c.ChoferUnificado || c.Conductor || '').trim() || '(sin chofer)', litros: n(c.Litros), importe: n(c.Importe),
+      kmT: c.KmTramo ? n(c.KmTramo) : 0, litT: c.LitrosTramo ? n(c.LitrosTramo) : 0, gps: c.FuenteOdometro === 'GPS', odo: n(c.OdometroUsado)}))
+    .filter(c => c.fecha && c.patente);
+  // chofer y reparto de cada móvil por día: Planilla de Salidas Diarias (desde que se empezó a leer)
+  const SAL = {};
+  (F['Planilla · Salidas diarias'] || []).forEach(x => { SAL[fechaISO(x.Fecha) + '|' + String(x.Patente).toUpperCase()] = x; });
+  VEHINFO = {};
+  (F['Planilla · Vehículos'] || []).forEach(x => { VEHINFO[String(x.Patente).toUpperCase()] = x; });
+  VIVO = D.vivo || [];
+  CONSULTAS = D.consultas || [];
+  SALHOY = SAL;
+  const choferDe = (pat, f) => SAL[f + '|' + pat]?.Chofer || null;
+  const repartoDe = (pat, f) => SAL[f + '|' + pat]?.Reparto || null;
+  // Días sin planilla: chofer ESTIMADO = el que cargó combustible en ese móvil (última carga de hasta 7 días antes, o la siguiente de hasta 3 días después)
+  const cargasPat = {};
+  CARGAS.forEach(c => (cargasPat[c.patente] ||= []).push(c));
+  Object.values(cargasPat).forEach(l => l.sort((a, b) => (a.fecha + a.hora).localeCompare(b.fecha + b.hora)));
+  const difDias = (a, b) => Math.round((new Date(a) - new Date(b)) / 864e5);
+  const choferEstimado = (pat, f) => {
+    const l = cargasPat[pat] || []; let antes = null, despues = null;
+    for (const c of l) { if (c.fecha <= f) antes = c; else { despues = c; break; } }
+    if (antes && difDias(f, antes.fecha) <= 7) return antes.cargador;
+    if (despues && difDias(despues.fecha, f) <= 3) return despues.cargador;
+    return null; };
+  CARGAS.forEach(c => { c.cargador = c.chofer; });
+  CARGAS.forEach(c => { const pl = choferDe(c.patente, c.fecha); c.choferEst = !pl; c.chofer = pl || (c.cargador !== '(sin chofer)' ? c.cargador : null); c.reparto = repartoDe(c.patente, c.fecha); });
+  // Alertas del Monitor (YPF): la hora viene en UTC (GMT+0); se pasa a hora local
+  const aFecha = t => { const m = String(t || '').match(/\/Date\((-?\d+)/); if (m) return new Date(+m[1]);
+    const x = String(t || ''); return x ? new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(x) ? x : x + 'Z') : null; };
+  ALERTAS = (F['Centro de Monitoreo · Alertas'] || []).map(a => { const d = aFecha(a.Fecha); if (!d || isNaN(d)) return null;
+      const f = iso(d), pat = String(a.Patente || '').toUpperCase(), tipo = String(a.Tipo || 'Sin tipo').trim(), vel = a.Velocidad != null && a.Velocidad !== '' ? n(a.Velocidad) : NaN;
+      const esExc = /velocidad|exceso|speed/i.test(tipo), esBache = /bache|pothole|bump|pozo/i.test(tipo + ' ' + (a.Mensaje || ''));
+      const banda = !esExc || !isFinite(vel) ? '' : vel > 80 ? 'mas80' : vel >= 70 ? '70a80' : vel >= 30 ? '30a70' : 'menos30';
+      return {ts: d.getTime(), fecha: f, hora: d.toLocaleTimeString('es-AR', {hour: '2-digit', minute: '2-digit', hour12: false}), patente: pat, tipo, vel, esExc, esBache, banda,
+        chofer: SAL[f + '|' + pat]?.Chofer || (a.Conductor && a.Conductor !== '-' ? a.Conductor : null), reparto: SAL[f + '|' + pat]?.Reparto || null,
+        lat: a.Lat, lon: a.Lon, prioridad: a.Prioridad}; }).filter(Boolean);
+  const salDesde = Object.keys(SAL).map(k => k.split('|')[0]).sort()[0];
+  REG = rec.map(r => { const f = fechaISO(r.Fecha), pat = String(r.Patente || '').trim().toUpperCase(), m = man[f + '|' + pat] || {};
+      const hmotor = n(r.MotorEncendido_h), hr = n(r.Ralenti_horas);
+      return {fecha: f, patente: pat, km: n(r.KmRecorridos), hmotor, hr, hmov: r.EnMovimiento_h != null ? n(r.EnMovimiento_h) : Math.max(0, hmotor - hr),
+        excesos: m.ExcesosVelocidad != null ? n(m.ExcesosVelocidad) : n(r.ExcesosVelocidad), frenadas: n(m.FrenadasBruscas), acel: n(m.AceleracionesBruscas),
+        giros: n(m.GirosBruscos), totEv: m.TotalEventos != null ? n(m.TotalEventos) : NaN, tExc: hms(m.TiempoExceso), score: m.Puntaje != null ? n(m.Puntaje) : (r.PuntajeGPS != null ? n(r.PuntajeGPS) : NaN), vmax: n(r.VelMax_kmh), viajes: n(r.Viajes)}; })
+    .filter(r => r.fecha && r.patente)
+    .map(r => { const pl = choferDe(r.patente, r.fecha), est = pl ? null : choferEstimado(r.patente, r.fecha);
+      return {...r, chofer: pl || (est && est !== '(sin chofer)' ? est : null), choferEst: !pl, reparto: repartoDe(r.patente, r.fecha)}; });
+  const lit = CARGAS.reduce((a, c) => a + c.litros, 0), imp = CARGAS.reduce((a, c) => a + c.importe, 0);
+  estimarLitrosPorDia(lit ? imp / lit : 0);
+  INFO = {precio: lit ? imp / lit : 0, recDesde: REG.map(r => r.fecha).sort()[0], carDesde: CARGAS.map(c => c.fecha).sort()[0],
+          actualizado: D.actualizado ? new Date(D.actualizado) : null, salDesde};
+}
+/* Tramos entre cargas, medidos con el GPS (no con el odómetro que anota el chofer, que casi nunca es confiable):
+   - Para cada vehículo con GPS se juntan las cargas por día. Entre una carga y la siguiente, los km son
+     los km diarios del Centro de Monitoreo (los días de carga cuentan a medias: parte antes y parte después).
+   - Litros del tramo = lo que se cargó al final del tramo (repone lo que se gastó).
+   - km/L del vehículo = suma de km ÷ suma de litros de todos sus tramos (con muchas cargas el error se compensa).
+   - Cada tramo se imputa al chofer que manejó ≥80% de sus km según la Planilla de Salidas Diarias. */
+let PRIMER_GPS = {}, KML_VEH = {}, KML_FLOTA = NaN, TRAMOS = [];
+function estimarLitrosPorDia(precioProm) {
+  PRIMER_GPS = {}; TRAMOS = [];
+  const kmDia = {};
+  REG.forEach(r => { kmDia[r.fecha + '|' + r.patente] = r;
+    if (r.km > 0 && (!PRIMER_GPS[r.patente] || r.fecha < PRIMER_GPS[r.patente])) PRIMER_GPS[r.patente] = r.fecha; });
+  const sumaDias = (pat, a, b) => {            // días de a a b (inclusive), con a y b a medias
+    const out = []; const d = new Date(a + 'T00:00'), fin = new Date(b + 'T00:00');
+    for (; d <= fin; d.setDate(d.getDate() + 1)) { const f = iso(d), r = kmDia[f + '|' + pat];
+      if (r && r.km > 0) out.push({r, w: f === a || f === b ? 0.5 : 1}); }
+    return out; };
+  const cargasDia = {};
+  CARGAS.forEach(c => { if (!PRIMER_GPS[c.patente] || c.fecha < PRIMER_GPS[c.patente]) return;
+    const o = (cargasDia[c.patente] ||= {})[c.fecha] ||= {fecha: c.fecha, litros: 0, importe: 0};
+    o.litros += c.litros; o.importe += c.importe; });
+  const kmVeh = {}, litVeh = {};
+  Object.entries(cargasDia).forEach(([pat, porDia]) => {
+    const ds = Object.values(porDia).sort((a, b) => a.fecha.localeCompare(b.fecha));
+    for (let i = 1; i < ds.length; i++) {
+      const a = ds[i - 1], b = ds[i];
+      const span = (new Date(b.fecha) - new Date(a.fecha)) / 864e5;
+      if (span > 12) continue;                      // hueco largo: seguro falta una carga (otra tarjeta)
+      const dias = sumaDias(pat, a.fecha, b.fecha);
+      const km = sum(dias, x => x.r.km * x.w);
+      if (km < 20 || !(km / b.litros >= 0.8 && km / b.litros <= 20)) continue;   // tramo absurdo
+      const por = {};
+      dias.forEach(x => { const k = x.r.chofer || '(sin planilla)'; por[k] = (por[k] || 0) + x.r.km * x.w; });
+      const [ch, kmCh] = Object.entries(por).sort((p, q) => q[1] - p[1])[0];
+      const t = {patente: pat, desde: a.fecha, hasta: b.fecha, km, litros: b.litros, importe: b.importe, kml: km / b.litros, dias,
+        chofer: ch !== '(sin planilla)' && kmCh / km >= 0.8 ? ch : null};
+      TRAMOS.push(t);
+      kmVeh[pat] = (kmVeh[pat] || 0) + km; litVeh[pat] = (litVeh[pat] || 0) + b.litros;
+    }
+  });
+  KML_VEH = {};
+  Object.keys(kmVeh).forEach(p => { const v = kmVeh[p] / litVeh[p]; if (v >= 1.5 && v <= 10) KML_VEH[p] = v; });
+  const kF = sum(Object.keys(KML_VEH), p => kmVeh[p]), lF = sum(Object.keys(KML_VEH), p => litVeh[p]);
+  KML_FLOTA = lF ? kF / lF : NaN;
+  // Litros consumidos por día (para repartos): km del día ÷ km/L del vehículo
+  REG.forEach(r => {
+    const kml = KML_VEH[r.patente] || KML_FLOTA;
+    r.kmlEst = kml; r.litEst = r.km > 0 && isFinite(kml) ? r.km / kml : 0; r.impEst = r.litEst * precioProm;
+  });
+}
+/* ============================== utilidades ============================== */
+const $ = id => document.getElementById(id);
+const fmt = (n, d = 0) => (n == null || isNaN(n) || !isFinite(n)) ? '–' : n.toLocaleString('es-AR', {minimumFractionDigits: d, maximumFractionDigits: d});
+const mins = h => !isFinite(h) ? '–' : `${fmt(h * 60)} min`;   // horas -> "36 min"
+const sum = (a, f) => a.reduce((s, x) => s + (f ? f(x) : x), 0);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const P = () => ({obj: +$('pObj').value || 4.5, lh: +$('pRal').value || 0, precio: +$('pPrecio').value || INFO.precio || 0});
+let orden = {tAl: {k: 'total', asc: false}, tAlDet: {k: 'ts', asc: false}, tVeh: {k: 'pkm', asc: false}, tCho: null, tInc: {k: 'inc', asc: false}};
+let INC_VISTA = 'patente', AL_VISTA = 'patente';   // ranking: completos, parciales y en evaluación (clic en un título para reordenar)
+
+/* ============================== filtros ============================== */
+function llenarFiltros() {
+  const fill = (id, vals) => { const s = $(id), v = s.value;
+    s.innerHTML = '<option value="">Todos</option>' + [...new Set(vals)].filter(Boolean).sort().map(x => `<option>${esc(x)}</option>`).join('');
+    s.value = v; };
+  fill('fVeh', REG.map(r => r.patente).concat(CARGAS.map(c => c.patente)));
+  fill('fCho', REG.map(r => r.chofer).concat(CARGAS.map(c => c.chofer)));
+  const sr = $('fRep'), vr = sr.value;
+  sr.innerHTML = '<option value="">Todos</option>' + [...new Set(REG.map(r => r.reparto).filter(Boolean))].sort((a, b) => (+a || 999) - (+b || 999) || String(a).localeCompare(b)).map(x => `<option value="${esc(x)}">Reparto ${esc(x)}</option>`).join('');
+  sr.value = vr;
+}
+
+function rango(r) {
+  const h = new Date(HOY), d = new Date(HOY);
+  if (r === 'hoy') { /* desde = hasta = hoy */ }
+  else if (r === '7') d.setDate(d.getDate() - 6);
+  else if (r === '90') d.setDate(d.getDate() - 89);
+  else if (r === 'mes') d.setDate(1);
+  else if (r === 'mesant') { d.setMonth(d.getMonth() - 1, 1); h.setDate(0); }
+  return [iso(d), iso(h)];
+}
+function aplicarRapido(r) {
+  const [a, b] = rango(r); $('fDesde').value = a; $('fHasta').value = b;
+  document.querySelectorAll('#rapidos button').forEach(x => x.classList.toggle('on', x.dataset.r === r));
+  render();
+}
+document.querySelectorAll('#rapidos button').forEach(b => b.onclick = () => aplicarRapido(b.dataset.r));
+document.querySelectorAll('#alVista button').forEach(b => b.onclick = () => { AL_VISTA = b.dataset.v; FIL.tAl = {}; document.querySelectorAll('#alVista button').forEach(x => x.classList.toggle('on', x === b)); render(); });
+document.querySelectorAll('#incVista button').forEach(b => b.onclick = () => { INC_VISTA = b.dataset.v; FIL.tInc = {}; document.querySelectorAll('#incVista button').forEach(x => x.classList.toggle('on', x === b)); render(); });
+['fDesde','fHasta'].forEach(id => $(id).addEventListener('change', () => { document.querySelectorAll('#rapidos button').forEach(x => x.classList.remove('on')); render(); }));
+['fVeh','fCho','fRep','pObj','pRal','pPrecio'].forEach(id => $(id).addEventListener('input', render));
+$('limpiar').onclick = () => { Object.keys(FIL).forEach(k => FIL[k] = {}); $('fVeh').value = ''; $('fCho').value = ''; $('fRep').value = ''; aplicarRapido('mes'); };
+
+function filtrar(desde, hasta, soloFechas) {
+  const v = soloFechas ? '' : $('fVeh').value, c = soloFechas ? '' : $('fCho').value, rp = soloFechas ? '' : $('fRep').value;
+  const ok = r => r.fecha >= desde && r.fecha <= hasta && (!v || r.patente === v) && (!c || r.chofer === c) && (!rp || r.reparto === rp);
+  const dias = REG.filter(ok); dias.cargas = CARGAS.filter(ok);
+  return dias;
+}
+function periodoAnterior(desde, hasta) {
+  const d = new Date(desde + 'T00:00'), h = new Date(hasta + 'T00:00');
+  const dias = Math.round((h - d) / 864e5) + 1;
+  const h2 = new Date(d); h2.setDate(h2.getDate() - 1);
+  const d2 = new Date(h2); d2.setDate(d2.getDate() - dias + 1);
+  return [iso(d2), iso(h2), dias];
+}
+
+/* ============================== cálculos ============================== */
+function agrupar(regs, clave) {
+  const m = {};
+  const nuevo = k => m[k] ||= {k, km:0, hmov:0, hr:0, hmotor:0, dias:new Set(), ex:0, fr:0, ac:0, gi:0, inc:0, tExc:0, sk:0, skm:0, vmax:0, litros:0, importe:0, kmT:0, litT:0, kmTgps:0, ncargas:0, conGps:false, kmCargasDias:0, otros:{}, kmE:0, litE:0, impE:0, litGps:0, litRef:0, dEst:new Set()};
+  regs.forEach(r => { const o = nuevo(r[clave]);
+    o.conGps = true; o.km += r.km; o.hmov += r.hmov; o.hr += r.hr; o.hmotor += r.hmotor; o.ex += r.excesos; o.vmax = Math.max(o.vmax, r.vmax);
+    o.fr += r.frenadas || 0; o.ac += r.acel || 0; o.gi += r.giros || 0; o.tExc += r.tExc || 0;
+    o.inc += isFinite(r.totEv) ? r.totEv : (r.excesos || 0) + (r.frenadas || 0) + (r.acel || 0) + (r.giros || 0);
+    if (r.litEst > 0) { o.kmE += r.km; o.litE += r.litEst; o.impE += r.impEst;
+      o.litRef += r.km / (KML_VEH[r.patente] || r.kmlEst); }   // lo que habría gastado al rendimiento promedio de ese camión
+    if (isFinite(r.score) && r.km > 0) { o.sk += r.score * r.km; o.skm += r.km; }
+    if (r.km > 5 || r.hmotor > 0.2) { o.dias.add(r.fecha); if (r.choferEst) o.dEst.add(r.fecha); }
+    const otro = clave === 'patente' ? r.chofer : r.patente; if (otro) o.otros[otro] = (o.otros[otro] || 0) + r.km; });
+  (regs.cargas || []).forEach(c => { const o = nuevo(c[clave]);
+    o.litros += c.litros; o.importe += c.importe; o.kmT += c.kmT; o.litT += c.litT; o.ncargas++; if (c.gps) o.kmTgps += c.kmT;
+    if (PRIMER_GPS[c.patente] && c.fecha >= PRIMER_GPS[c.patente]) o.litGps += c.litros;   // solo cargas desde que el móvil tiene GPS
+    const otro = clave === 'patente' ? c.chofer : c.patente; if (otro) o.otros[otro] = (o.otros[otro] || 0) + c.litros; });
+  return Object.values(m).map(o => { const nd = o.dias.size, hm = o.hmotor || (o.hmov + o.hr);
+    const precio = o.litros ? o.importe / o.litros : INFO.precio;
+    // km/L: vehículos con GPS -> km del GPS ÷ litros cargados en el período; sin GPS -> tramos con el odómetro del chofer
+    // (los litros cargados antes de que el móvil apareciera en el GPS no cuentan: si no, el km/L da bajísimo)
+    const kmlGpsRaw = o.conGps && o.km > 20 && o.litGps > 0 ? o.km / o.litGps : NaN;
+    const kmlGps = kmlGpsRaw >= 1.5 && kmlGpsRaw <= 10 ? kmlGpsRaw : NaN;   // fuera de rango = faltan cargas o km
+    // choferes y repartos: km ÷ litros consumidos estimados por día (tramos entre cargas)
+    const kmlE = o.litE > 0 ? o.kmE / o.litE : NaN;
+    const kml = clave === 'chofer' || clave === 'reparto' ? kmlE
+      : isFinite(kmlGps) ? kmlGps : (o.litT > 0 && o.kmT / o.litT >= 1.5 && o.kmT / o.litT <= 10 ? o.kmT / o.litT : NaN);
+    o.kmlEstimado = clave === 'patente' && !isFinite(kmlGps) && isFinite(kml);
+    return {...o, nd, kml, kmd: nd ? o.km / nd : NaN, hm: nd ? hm / nd : NaN, hrd: nd ? o.hr / nd : NaN, ralMin: nd ? o.hr / nd * 60 : NaN,
+      ralPct: hm ? o.hr / hm * 100 : NaN, ex100: o.km > 20 ? o.ex / o.km * 100 : NaN,
+      fr100: o.km > 20 ? o.fr / o.km * 100 : NaN, inc100: o.km > 20 ? o.inc / o.km * 100 : NaN, ac100: o.km > 20 ? o.ac / o.km * 100 : NaN, scoreGps: o.skm ? o.sk / o.skm : NaN,
+      pkm: clave === 'chofer' || clave === 'reparto' ? (o.kmE ? o.impE / o.kmE : NaN) : isFinite(kml) ? precio / kml : NaN, precio,
+      efic: o.litE > 0 && o.litRef > 0 ? o.litRef / o.litE : NaN, ahorroL: o.litRef - o.litE,
+      principal: Object.entries(o.otros).sort((a, b) => b[1] - a[1]).map(x => x[0])}; });
+}
+/* Puntaje del chofer (0–100): premia al más ahorrador y mejor conductor.
+   Cada parte va de 0 a 100 y se pondera; si falta un dato, se reparte su peso entre las demás. */
+const PESOS = [
+  ['ef', 'Rendimiento km/L vs su camión', 30],
+  ['ral', 'Ralentí', 10],
+  ['exc', 'Excesos de velocidad', 25],
+  ['of', 'Puntaje del Centro de Monitoreo', 35],   // ya incluye frenadas, aceleraciones y giros bruscos
+];
+const lim = v => Math.max(0, Math.min(100, v));
+function partesChofer(o) {
+  return {
+    ef: isFinite(o.efic) ? lim(50 + (o.efic - 1) * 250) : NaN,          // +20% mejor que el promedio del camión = 100 · −20% = 0
+    ral: isFinite(o.ralPct) ? lim(100 - (o.ralPct - 10) * 100 / 30) : NaN, // ≤10% = 100 · ≥40% = 0
+    exc: isFinite(o.ex100) ? 100 * Math.exp(-o.ex100 / 10) : NaN,
+    man: isFinite(o.fr100) ? 100 * Math.exp(-(o.fr100 + o.ac100) / 60) : NaN,
+    of: isFinite(o.scoreGps) ? o.scoreGps : NaN,
+  };
+}
+function puntajeChofer(o) {
+  const pt = partesChofer(o); let s = 0, w = 0;
+  PESOS.forEach(([k, , p]) => { if (isFinite(pt[k])) { s += pt[k] * p; w += p; } });
+  o.partes = pt;
+  return w >= 40 ? s / w : NaN;
+}
+// Puntaje de manejo con los datos disponibles: excesos de velocidad cada 100 km y % de ralentí
+function puntaje(o) {
+  if (isFinite(o.scoreGps)) return o.scoreGps;          // puntaje oficial del Perfil de conducción (Centro de Monitoreo)
+  if (!isFinite(o.ex100) && !isFinite(o.ralPct)) return NaN;
+  const pen = (isFinite(o.ex100) ? o.ex100 * 8 : 0) + (isFinite(o.ralPct) ? Math.max(0, o.ralPct - 10) * 0.8 : 0);
+  return Math.max(0, Math.min(100, 100 - pen));
+}
+function totales(regs) {
+  const g = agrupar(Object.assign(regs.map(r => ({...r, _t: 1})), {cargas: (regs.cargas || []).map(c => ({...c, _t: 1}))}), '_t')[0] || {};
+  const vd = new Set(regs.filter(r => r.km > 5 || r.hmotor > 0.2).map(r => r.patente + r.fecha)).size;
+  const hm = g.hmotor || ((g.hmov || 0) + (g.hr || 0));
+  const ch = agrupar(regs, 'chofer').filter(c => isFinite(puntaje(c)));
+  // km/L de la flota: solo vehículos con km del GPS y litros que cierran (si un móvil no tiene cargas, sus km no inflan el promedio)
+  const vv = agrupar(regs, 'patente').filter(v => isFinite(v.kml) && !v.kmlEstimado);
+  const kmlFlota = vv.length ? sum(vv, v => v.km) / sum(vv, v => v.km / v.kml) : g.kml;
+  return {km: g.km || 0, lit: g.litros || 0, importe: g.importe || 0, hr: g.hr || 0, vd, kml: kmlFlota, precio: g.precio || INFO.precio,
+    kmd: vd ? g.km / vd : NaN, hm: vd ? hm / vd : NaN, hrd: vd ? g.hr / vd : NaN, ralPct: hm ? g.hr / hm * 100 : NaN, pkm: g.pkm,
+    score: ch.length ? sum(ch, c => puntaje(c) * (c.km || 1)) / sum(ch, c => c.km || 1) : NaN, kmT: g.kmT || 0, litT: g.litT || 0};
+}
+
+/* ============================== render ============================== */
+function delta(act, ant, mejorSiSube, d = 1, suf = '%') {
+  if (EN_CURSO) return `<div class="delta eq">día en curso · hasta las ${INFO.actualizado ? INFO.actualizado.toLocaleTimeString('es-AR', {hour: '2-digit', minute: '2-digit', hour12: false}) : '–'}</div>`;
+  if (!isFinite(ant) || !ant) return '<div class="delta eq">sin período anterior</div>';
+  const v = suf === '%' ? (act / ant - 1) * 100 : act - ant;
+  const bien = mejorSiSube ? v > 0 : v < 0, eq = Math.abs(v) < 0.05;
+  return `<div class="delta ${eq ? 'eq' : bien ? 'up' : 'down'}">${eq ? '=' : v > 0 ? '▲' : '▼'} ${v > 0 ? '+' : ''}${fmt(v, d)}${suf === '%' ? '%' : ' ' + suf} vs período anterior</div>`;
+}
+
+/* ---- Ahora: estado en vivo de cada vehículo (Centro de Monitoreo) + lo que lleva hecho hoy ---- */
+function renderAhora(ver) {
+  $('secAhora').style.display = ver ? '' : 'none';
+  if (!ver) return;
+  const hoy = iso(new Date()), v = $('fVeh').value;
+  const reg = Object.fromEntries(REG.filter(r => r.fecha === hoy).map(r => [r.patente, r]));
+  const cargHoy = CARGAS.filter(c => c.fecha === hoy && (!v || c.patente === v));
+  const carg = {}; cargHoy.forEach(c => { (carg[c.patente] ||= {l: 0, n: 0}); carg[c.patente].l += c.litros; carg[c.patente].n++; });
+  const filas = VIVO.filter(x => !v || x.patente === v).map(x => {
+    const r = reg[x.patente] || {}, sal = SALHOY[hoy + '|' + x.patente] || {};
+    return {...x, km: r.km, hmotor: r.hmotor, hr: r.hr, ex: r.excesos, chofer: sal.Chofer || r.chofer || '', reparto: sal.Reparto || '',
+      litros: carg[x.patente]?.l || 0, ord: ['Ralentí', 'En movimiento', 'Detenido', 'Sin señal'].indexOf(x.estado)}; })
+    .sort((a, b) => a.ord - b.ord || (b.km || 0) - (a.km || 0));
+  const cnt = e => VIVO.filter(x => x.estado === e).length;
+  const tot = k => sum(filas, f => f[k] || 0);
+  const hace2 = t => { if (!t) return '–'; const m = Math.round((Date.now() - new Date(t)) / 6e4);
+    return m < 1 ? 'recién' : m < 60 ? `hace ${m} min` : m < 1440 ? `hace ${Math.floor(m / 60)} h ${m % 60} min` : `hace ${Math.floor(m / 1440)} días`; };
+  const k = (t, val, sub, color) => `<div class="kpi"><div class="t">${t}</div><div class="v" style="${color ? 'color:' + color : ''}">${val}</div>${sub ? `<div class="delta eq">${sub}</div>` : ''}</div>`;
+  $('kAhora').innerHTML = [
+    k('🟢 En movimiento', cnt('En movimiento')),
+    k('🟠 En ralentí ahora', cnt('Ralentí'), 'motor encendido sin circular', cnt('Ralentí') ? 'var(--warn)' : ''),
+    k('⚪ Detenidos', cnt('Detenido'), 'motor apagado'),
+    k('🔴 Sin señal', cnt('Sin señal'), '', cnt('Sin señal') ? 'var(--bad)' : ''),
+    k('Km hoy', fmt(tot('km')), `${mins(tot('hr'))} de ralentí`),
+    k('Cargado hoy', fmt(sum(cargHoy, c => c.litros)) + ' <small>L</small>', cargHoy.length ? `${cargHoy.length} carga${cargHoy.length > 1 ? 's' : ''} · $ ${fmt(sum(cargHoy, c => c.importe) / 1000)} mil` : 'sin cargas todavía'),
+  ].join('');
+  $('subAhora').textContent = `Datos del Centro de Monitoreo · última actualización ${INFO.actualizado ? hace2(INFO.actualizado) : '–'} (se actualiza cada 5 minutos) · primero los que están en ralentí`;
+  const col = {'En movimiento': 'var(--ok)', 'Ralentí': 'var(--warn)', 'Detenido': '#9aa5b1', 'Sin señal': 'var(--bad)'};
+  const lim = 80;
+  $('tAhora').innerHTML = !filas.length ? '<tr><td class="vacio">Sin datos en vivo</td></tr>' :
+    `<thead><tr><th>Vehículo</th><th>Estado</th><th>Velocidad</th><th>Ralentí ahora</th><th>Km hoy</th><th>Motor hoy</th><th>Ralentí hoy</th><th>Excesos hoy</th><th>Cargado hoy</th><th style="text-align:left">Chofer</th><th>Reparto</th><th>Última señal</th><th>Mapa</th></tr></thead><tbody>`
+    + filas.map(x => `<tr><td style="text-align:left"><b>${esc(x.patente)}</b></td>
+      <td style="text-align:left"><span class="estado-dot" style="background:${col[x.estado] || '#999'}"></span>${esc(x.estado || '–')}</td>
+      <td style="${x.velocidad > lim ? 'color:var(--bad);font-weight:700' : ''}">${x.estado === 'En movimiento' ? fmt(x.velocidad) + ' km/h' : '–'}</td>
+      <td>${x.ralenti_min != null ? `<span class="chip ${x.ralenti_min >= 15 ? 'bad' : 'warn'}">${x.ralenti_min} min</span>` : '–'}</td>
+      <td>${x.km != null ? fmt(x.km) : '–'}</td><td>${x.hmotor != null ? fmt(x.hmotor, 1) + ' h' : '–'}</td>
+      <td>${x.hr != null ? `<span class="chip ${x.hmotor && x.hr / x.hmotor > 0.3 ? 'bad' : x.hmotor && x.hr / x.hmotor > 0.18 ? 'warn' : 'ok'}">${mins(x.hr)}</span>` : '–'}</td>
+      <td>${x.ex ? `<span class="chip bad">${x.ex}</span>` : x.ex === 0 ? '0' : '–'}</td>
+      <td>${x.litros ? fmt(x.litros) + ' L' : '–'}</td>
+      <td style="text-align:left">${esc(x.chofer) || '–'}</td><td>${esc(x.reparto) || '–'}</td>
+      <td>${hace2(x.ultima)}</td>
+      <td>${x.lat && x.lon ? `<a href="https://www.google.com/maps?q=${x.lat},${x.lon}" target="_blank" rel="noopener">Ver 📍</a>` : ''}</td></tr>`).join('') + '</tbody>';
+}
+
+function render() {
+  if (!INFO.actualizado && !REG.length && !CARGAS.length) return;
+  const desde = $('fDesde').value, hasta = $('fHasta').value;
+  const regs = filtrar(desde, hasta);
+  const [d2, h2, dias] = periodoAnterior(desde, hasta);
+  const ant = filtrar(d2, h2);
+  const flota = filtrar(desde, hasta, true);
+  const p = P();
+  const fd = s => s ? s.split('-').reverse().join('/') : '–';
+  EN_CURSO = desde === hasta && hasta === iso(new Date());
+  $('tResumen').textContent = EN_CURSO ? `Resumen de hoy · ${fd(desde)} (día en curso, se actualiza cada 5 minutos)`
+    : `Resumen · ${fd(desde)} al ${fd(hasta)} (${dias} días) · comparado con ${fd(d2)} al ${fd(h2)}`;
+  renderAhora(EN_CURSO);
+  const act = [$('fVeh').value && 'Vehículo: ' + $('fVeh').value, $('fCho').value && 'Chofer: ' + $('fCho').value].filter(Boolean);
+  $('activos').textContent = act.length ? 'Filtrando por → ' + act.join(' · ') : '';
+  if (!regs.length && !regs.cargas.length) {
+    ['kpis','alertas','tVeh','gKm','gMotor','tAl','tAlDet','tInc','tRep','tCho','gTend'].forEach(id => $(id).innerHTML = '<div class="vacio">Sin datos para estos filtros</div>'); $('premio').innerHTML = '';
+    return;
+  }
+  const T = totales(regs), A = totales(ant), F = totales(flota);
+  const plata = n => !isFinite(n) ? '–' : Math.abs(n) >= 1e6 ? `$ ${fmt(n / 1e6, 1)} M` : `$ ${fmt(n / 1e3)} mil`;
+  const costoRal = T.hr * p.lh * p.precio;
+
+  $('kpis').innerHTML = [
+    EN_CURSO ? ['Rendimiento', isFinite(KML_FLOTA) ? `${fmt(KML_FLOTA, 2)} <small>km/L</small>` : '–', '<div class="delta eq">promedio de la flota medido entre cargas · en un solo día no se puede medir</div>']
+      : ['Rendimiento', `${fmt(T.kml, 2)} <small>km/L</small>`, isFinite(T.kml) ? delta(T.kml, A.kml, true) : '<div class="delta eq">faltan odómetros válidos</div>'],
+    ['Gasto en combustible', plata(T.importe), delta(T.importe, A.importe, false) + `<div class="delta eq">${fmt(T.lit)} litros · ${T.lit ? '$ ' + fmt(T.importe / T.lit) + '/L' : ''}</div>`],
+    ['Km por camión por día', isFinite(T.kmd) ? `${fmt(T.kmd)} <small>km</small>` : '–', isFinite(T.kmd) ? delta(T.kmd, A.kmd, false) : '<div class="delta eq">sin datos de recorrido</div>'],
+    ['Horas de motor por día', isFinite(T.hm) ? `${fmt(T.hm, 1)} <small>h</small>` : '–', isFinite(T.hm) ? delta(T.hm, A.hm, false) + `<div class="delta ${T.ralPct > 20 ? 'down' : 'eq'}">${mins(T.hrd)} de ralentí por día (${fmt(T.ralPct)}%)</div>` : ''],
+    ['Combustible perdido en ralentí', T.hr ? plata(costoRal) : '–', (T.hr ? delta(costoRal, A.hr * p.lh * p.precio, false) : '') + `<div class="delta eq">≈ ${fmt(T.hr * p.lh)} litros · ${mins(T.hr)} en total</div>`],
+    ['Puntaje de manejo', isFinite(T.score) ? `${fmt(T.score)} <small>/100</small>` : '–', isFinite(T.score) ? delta(T.score, A.score, true, 1, 'pts') : ''],
+  ].map(([t, v, d]) => `<div class="kpi"><div class="t">${t}</div><div class="v">${v}</div>${d}</div>`).join('');
+
+  /* ---- vehículos ---- */
+  const V = agrupar(regs, 'patente'), Vant = Object.fromEntries(agrupar(ant, 'patente').map(o => [o.k, o]));
+  const diasHab = new Set(REG.filter(r => r.fecha >= desde && r.fecha <= hasta).map(r => r.fecha)).size;
+  V.forEach(o => { const vi = VEHINFO[o.k] || {}; o.modelo = [vi.Marca, vi.Modelo].filter(Boolean).join(' '); o.flota = vi.NroFlota || '';
+    o.vs = isFinite(o.kml) && isFinite(F.kml) ? (o.kml / F.kml - 1) * 100 : NaN; o.kmlAnt = Vant[o.k]?.kml;
+    o.ralCosto = o.hr * p.lh * p.precio; o.uso = diasHab ? o.nd / diasHab * 100 : NaN; });
+  /* ---- choferes ---- */
+  const C = agrupar(regs, 'chofer').filter(o => o.k && o.k !== 'null'), Cant = Object.fromEntries(agrupar(ant, 'chofer').map(o => [o.k, o]));
+  // Rendimiento MEDIDO por chofer: tramos completos entre cargas (odómetro GPS) en los que manejó ≥80% de los km
+  const MIN_DIAS = 3, MIN_KM = 150, MIN_TRAMOS = 2, MIN_LITROS = 150;
+  const vSel = $('fVeh').value;
+  const tr = {};
+  TRAMOS.filter(t => t.chofer && t.hasta >= desde && t.hasta <= hasta && (!vSel || t.patente === vSel)).forEach(t => {
+    const o = tr[t.chofer] ||= {n: 0, km: 0, l: 0, ref: 0};
+    const refV = KML_VEH[t.patente] || KML_FLOTA;
+    o.n++; o.km += t.km; o.l += t.litros; o.ref += t.km / refV; });
+  C.forEach(o => {
+    const t = tr[o.k];
+    o.nTr = t ? t.n : 0; o.kmTr = t ? t.km : 0; o.litTr = t ? t.l : 0;
+    o.medido = !!t && t.n >= MIN_TRAMOS && t.l >= MIN_LITROS;
+    o.kml = t && t.l ? t.km / t.l : NaN;
+    o.efic = o.medido ? t.ref / t.l : NaN;                 // >1 = gastó menos que el promedio de esos camiones
+    o.vsCam = isFinite(o.efic) ? (o.efic - 1) * 100 : NaN;
+    o.ahorroL = o.medido ? t.ref - t.l : NaN; o.ahorro$ = o.ahorroL * p.precio;
+    o.evalua = o.nd < MIN_DIAS || o.km < MIN_KM;            // muestra chica: no entra al ranking
+    o.score = o.evalua ? NaN : puntajeChofer(o);
+    o.estado = o.evalua ? 'eval' : o.medido ? 'ok' : 'parcial';
+    const pa = Cant[o.k] && !(Cant[o.k].nd < MIN_DIAS || Cant[o.k].km < MIN_KM) ? puntajeChofer(Cant[o.k]) : NaN;
+    o.tend = o.score - pa;
+    o.pkmCh = o.km ? o.importe / o.km : NaN; });
+  /* ---- alertas ---- */
+  const al = [];
+  const peorCons = V.filter(o => isFinite(o.vs)).sort((a, b) => a.vs - b.vs)[0];
+  if (peorCons && peorCons.vs < -10) al.push(['bad', 'Consumo', `${peorCons.k} rinde ${fmt(peorCons.kml, 1)} km/L`,
+    `${fmt(-peorCons.vs)}% menos que la flota${isFinite(peorCons.kmlAnt) && peorCons.kml < peorCons.kmlAnt ? ', y empeoró vs el período anterior' : ''}.`, '→ Revisar en taller (inyectores, filtros, neumáticos)', peorCons.k]);
+  const peorRal = V.filter(o => isFinite(o.ralPct)).sort((a, b) => b.hrd - a.hrd)[0];
+  if (peorRal && peorRal.ralPct > 18) al.push([peorRal.ralPct > 30 ? 'bad' : 'warn', 'Ralentí', `${peorRal.k}: ${mins(peorRal.hrd)} por día con motor encendido sin circular`,
+    `${fmt(peorRal.ralPct)}% del tiempo de motor · ≈ ${plata(peorRal.ralCosto)} en el período.`, '→ Hablar con el chofer · fijar máximo 60 min/día', peorRal.k]);
+  const peorExc = V.filter(o => isFinite(o.ex100)).sort((a, b) => b.ex100 - a.ex100)[0];
+  if (peorExc && peorExc.ex100 > 1) al.push(['warn', 'Velocidad', `${peorExc.k}: ${fmt(peorExc.ex, 0)} excesos de velocidad`,
+    `${fmt(peorExc.ex100, 1)} cada 100 km${peorExc.vmax ? ' · máxima ' + fmt(peorExc.vmax) + ' km/h' : ''} · chofer: ${esc(peorExc.principal[0] || '–')}.`, '→ Hablar con el chofer', peorExc.k]);
+  const peorMan = V.filter(o => isFinite(o.fr100) && o.km > 50).sort((a, b) => (b.fr100 + b.ac100) - (a.fr100 + a.ac100))[0];
+  if (peorMan && (peorMan.fr100 + peorMan.ac100) > 3) al.push(['warn', 'Manejo', `${peorMan.k}: ${fmt(peorMan.fr + peorMan.ac)} frenadas y aceleraciones bruscas`,
+    `${fmt(peorMan.fr100 + peorMan.ac100, 1)} cada 100 km · puntaje ${fmt(puntaje(peorMan))} · chofer: ${esc(peorMan.principal[0] || '–')}.`, '→ Revisar con el chofer', peorMan.k]);
+  const pocoUso = V.filter(o => isFinite(o.uso) && o.km > 0).sort((a, b) => a.uso - b.uso)[0];
+  if (pocoUso && pocoUso.uso < 75 && diasHab >= 3) al.push(['warn', 'Uso de flota', `${pocoUso.k} trabajó ${pocoUso.nd} de ${diasHab} días`,
+    `${fmt(pocoUso.kmd)} km por día trabajado.`, '→ Evaluar reasignar o reducir la unidad', pocoUso.k]);
+  if (isFinite(T.kml) && T.kml < p.obj && T.lit) al.push(['warn', 'Objetivo', `Rendimiento ${fmt(T.kml, 2)} km/L, objetivo ${fmt(p.obj, 1)}`,
+    `Llegar al objetivo ahorraría ≈ ${plata(T.importe * (1 - T.kml / p.obj))} en el período.`, '→ Atacar ralentí y vehículos en rojo primero']);
+  $('alertas').innerHTML = al.length ? al.slice(0, 4).map(([c, q, m, d, a, veh, cho]) =>
+    `<div class="alerta ${c}" ${veh ? `data-veh="${veh}"` : ''} ${cho ? `data-cho="${esc(cho)}"` : ''} style="${veh || cho ? 'cursor:pointer' : ''}"><div class="q">${q}</div><div class="m">${esc(m)}</div><div class="d">${d}</div><div class="a">${a}</div></div>`).join('')
+    : '<div class="alerta ok"><div class="q">Todo en orden</div><div class="m">Sin alertas para esta selección</div></div>';
+  document.querySelectorAll('.alerta[data-veh]').forEach(e => e.onclick = () => { $('fVeh').value = e.dataset.veh; $('fCho').value = ''; render(); });
+  document.querySelectorAll('.alerta[data-cho]').forEach(e => e.onclick = () => { $('fCho').value = e.dataset.cho; $('fVeh').value = ''; render(); });
+
+  /* ---- tabla vehículos ---- */
+  const chip = d => !isFinite(d) ? '–' : `<span class="chip ${d < -15 ? 'bad' : d < -5 ? 'warn' : 'ok'}">${d > 0 ? '+' : ''}${fmt(d)}%</span>`;
+  const tend = (a, b) => !isFinite(a) || !isFinite(b) ? '–' : `${a - b > 0.05 ? '<span style="color:var(--ok)">▲</span>' : a - b < -0.05 ? '<span style="color:var(--bad)">▼</span>' : '='} ${fmt(b, 1)} → ${fmt(a, 1)}`;
+  const semf = o => !isFinite(o.vs) ? '#c3ccd5' : o.vs < -15 ? 'var(--bad)' : o.vs < -5 ? 'var(--warn)' : 'var(--ok)';
+  tabla('tVeh', [
+    {k:'k', t:'Vehículo', f:(v, o) => `<span class="sem" style="background:${semf(o)}"></span><b>${v}</b>`},
+    {k:'modelo', t:'Marca / modelo', l:1, f:v => `<span style="color:var(--muted)">${esc(v || '–')}</span>`},
+    {k:'flota', t:'N° flota', f:v => esc(v || '–')},
+    {k:'kmd', t:'Km/día', f:(v, o) => o.conGps ? fmt(v) : '<span style="color:var(--muted)" title="Este vehículo no está en el Centro de Monitoreo">sin GPS</span>'},
+    {k:'uso', t:'Días trabajados', f:(v, o) => o.conGps && diasHab ? `${o.nd}/${diasHab}` : '–'},
+    {k:'hm', t:'Horas motor/día', f:(v, o) => o.conGps && isFinite(v) ? fmt(v, 1) + ' h' : '–'},
+    {k:'ralMin', t:'Ralentí min/día', f:(v, o) => isFinite(v) && o.hm > 0 ? `<span class="chip ${o.ralPct > 30 ? 'bad' : o.ralPct > 18 ? 'warn' : 'ok'}" title="${fmt(o.ralPct)}% del tiempo de motor">${fmt(v)} min · ${fmt(o.ralPct)}%</span>` : '–'},
+    {k:'ex', t:'Excesos vel.', f:(v, o) => o.km ? (v ? `<span class="chip ${o.ex100 > 1 ? 'bad' : 'warn'}">${fmt(v)}</span>` : '0') : '–'},
+    {k:'kml', t:'Km/L', f:(v, o) => isFinite(v) ? `<b>${fmt(v, 1)}</b>${o.kmlEstimado ? '<span title="Calculado con el odómetro que carga el chofer: puede no ser exacto" style="color:var(--warn)">*</span>' : ''}` : '–'},
+    {k:'vs', t:'vs flota', f:v => chip(v)},
+    {k:'kmlAnt', t:'Tendencia', f:(v, o) => tend(o.kml, v)},
+    {k:'litros', t:'Litros', f:v => fmt(v)}, {k:'importe', t:'Gasto', f:v => v ? plata(v) : '–'},
+    {k:'pkm', t:'$ por km', f:v => isFinite(v) ? '$ ' + fmt(v) : '–'},
+    {k:'ralCosto', t:'Ralentí $', f:v => v >= 1000 ? plata(v) : '–'},
+    {k:'principal', t:'Chofer principal', l:1, f:v => `<span style="color:var(--muted)">${esc(v[0] || '–')}${v.length > 1 ? ` +${v.length - 1}` : ''}</span>`},
+  ], V, o => o.k === $('fVeh').value, o => { $('fVeh').value = $('fVeh').value === o.k ? '' : o.k; render(); }, graficos);
+
+  /* ---- gráficos (muestran los vehículos que quedan con los filtros del cuadro de vehículos) ---- */
+  function graficos(VV) {
+    const VK = VV.filter(o => isFinite(o.kmd));
+    if (VK.length) barras('gKm', VK.slice().sort((a, b) => b.kmd - a.kmd), o => o.kmd, o => o.k, T.kmd, o => o.kmd > T.kmd * 1.3 ? '#d64545' : o.kmd > T.kmd * 1.1 ? '#e19a2b' : '#0a6fb5', v => fmt(v) + ' km');
+    else $('gKm').innerHTML = '<div class="vacio">Sin datos de recorrido</div>';
+    const VM = VV.filter(o => isFinite(o.hm) && o.hm > 0);
+    if (VM.length) motor('gMotor', VM.slice().sort((a, b) => b.hm - a.hm)); else $('gMotor').innerHTML = '<div class="vacio">Sin datos de motor</div>';
+  }
+
+  /* ---- alertas de YPF (Monitor) ---- */
+  const vF = $('fVeh').value, cF = $('fCho').value, rF = $('fRep').value;
+  // "Vehículo encendido / apagado" no son incidentes de manejo: no se cuentan en este cuadro
+  const AL = ALERTAS.filter(a => !/veh[ií]culo (encendido|apagado)/i.test(a.tipo)).filter(a => a.fecha >= desde && a.fecha <= hasta && (!vF || a.patente === vF) && (!cF || a.chofer === cF) && (!rF || a.reparto === rF));
+  const tiposTop = Object.entries(AL.reduce((m, a) => (m[a.tipo] = (m[a.tipo] || 0) + 1, m), {})).sort((a, b) => b[1] - a[1])
+    .map(x => x[0]).filter(t => !/velocidad|exceso|speed/i.test(t) && !/bache|pothole|bump/i.test(t)).slice(0, 6);
+  const grupos = {};
+  AL.forEach(a => { const k = (AL_VISTA === 'tipo' ? a.tipo : a[AL_VISTA]) || '(sin dato)';
+    const o = grupos[k] ||= {k, total: 0, b30: 0, b70: 0, b80: 0, bMenos: 0, excSinVel: 0, baches: 0, otros: {}, velMax: NaN, quien: {}};
+    o.total++; if (a.esBache) o.baches++;
+    if (a.esExc) { if (a.banda === 'mas80') o.b80++; else if (a.banda === '70a80') o.b70++; else if (a.banda === '30a70') o.b30++; else if (a.banda === 'menos30') o.bMenos++; else o.excSinVel++;
+      if (isFinite(a.vel)) o.velMax = isFinite(o.velMax) ? Math.max(o.velMax, a.vel) : a.vel; }
+    o.otros[a.tipo] = (o.otros[a.tipo] || 0) + 1;
+    const q = AL_VISTA === 'patente' ? a.chofer : a.patente; if (q) o.quien[q] = (o.quien[q] || 0) + 1; });
+  const G = Object.values(grupos).map(o => { tiposTop.forEach((t, i) => o['t' + i] = o.otros[t] || 0); o.principal = Object.entries(o.quien).sort((a, b) => b[1] - a[1]).map(x => x[0]); return o; });
+  const fdA = s => s ? s.split('-').reverse().join('/') : '';
+  if (!ALERTAS.length) {
+    $('tAl').innerHTML = '<tr><td class="vacio">Todavía no hay alertas guardadas: el bot empieza a juntarlas desde ahora (mirá el semáforo "Alertas del Monitor")</td></tr>'; $('tAlDet').innerHTML = '';
+  } else {
+    const cnt = (v, cls) => !v ? '0' : `<span class="chip ${cls}">${fmt(v)}</span>`;
+    tabla('tAl', [
+      {k:'k', t: {patente: 'Vehículo', chofer: 'Chofer', fecha: 'Día', tipo: 'Tipo de alerta'}[AL_VISTA], l:1, ft:v => AL_VISTA === 'fecha' ? fdA(v) : v, f:v => `<b>${esc(AL_VISTA === 'fecha' ? fdA(v) : v)}</b>`},
+      {k:'total', t:'Total alertas', f:v => `<b>${fmt(v)}</b>`},
+      {k:'b30', t:'Excesos 30–70 km/h', f:v => cnt(v, 'warn')},
+      {k:'b70', t:'Excesos 70–80 km/h', f:v => cnt(v, 'warn')},
+      {k:'b80', t:'Excesos +80 km/h · muy graves', f:v => cnt(v, 'bad')},
+      {k:'velMax', t:'Vel. máx. en exceso', f:v => isFinite(v) ? `<span style="${v > 80 ? 'color:var(--bad);font-weight:700' : ''}">${fmt(v)} km/h</span>` : '–'},
+      {k:'baches', t:'Baches', f:v => cnt(v, 'warn')},
+      ...(AL_VISTA === 'tipo' ? [] : tiposTop.map((t, i) => ({k: 't' + i, t: esc(t), f:v => v ? fmt(v) : '0'}))),
+      ...(AL_VISTA === 'tipo' || AL_VISTA === 'fecha' ? [] : [{k:'principal', t: AL_VISTA === 'patente' ? 'Chofer principal' : 'Vehículos', l:1, f:v => `<span style="color:var(--muted)">${esc(v.slice(0, 3).join(', ') || '–')}</span>`}]),
+    ], G, o => AL_VISTA === 'patente' ? o.k === vF : AL_VISTA === 'chofer' ? o.k === cF : false,
+      o => { if (AL_VISTA === 'patente') { $('fVeh').value = vF === o.k ? '' : o.k; render(); }
+             else if (AL_VISTA === 'chofer') { $('fCho').value = cF === o.k ? '' : o.k; render(); }
+             else if (AL_VISTA === 'fecha') { $('fDesde').value = $('fHasta').value = o.k; document.querySelectorAll('#rapidos button').forEach(x => x.classList.remove('on')); render(); }
+             else { FIL.tAlDet = {tipo: o.k}; render(); } });
+    const grav = a => a.banda === 'mas80' ? '<span class="chip bad">Muy grave · +80</span>' : a.banda === '70a80' ? '<span class="chip warn">70–80</span>' : a.banda === '30a70' ? '<span class="chip warn">30–70</span>' : a.esBache ? '<span class="chip warn">Bache</span>' : '';
+    tabla('tAlDet', [
+      {k:'ts', t:'Fecha y hora', l:1, ft:(v, o) => fdA(o.fecha), f:(v, o) => `${fdA(o.fecha)} ${o.hora}`},
+      {k:'patente', t:'Vehículo', l:1, f:v => `<b>${esc(v)}</b>`},
+      {k:'chofer', t:'Chofer', l:1, f:v => esc(v || '–')},
+      {k:'tipo', t:'Tipo de alerta', l:1, f:v => esc(v)},
+      {k:'vel', t:'Velocidad', f:v => isFinite(v) ? fmt(v) + ' km/h' : '–'},
+      {k:'banda', t:'Gravedad', l:1, ft:(v, o) => sinHtml(grav(o)), f:(v, o) => grav(o)},
+      {k:'lat', t:'Mapa', f:(v, o) => o.lat && o.lon ? `<a href="https://www.google.com/maps?q=${o.lat},${o.lon}" target="_blank" rel="noopener" onclick="event.stopPropagation()">Ver 📍</a>` : ''},
+    ], AL.slice().sort((a, b) => b.ts - a.ts).slice(0, 500), () => false, () => {});
+  }
+
+  /* ---- incidentes ---- */
+  const I = agrupar(regs, INC_VISTA).filter(o => o.k && o.k !== 'null' && o.km > 0);
+  const fdI = s => s ? s.split('-').reverse().join('/') : '';
+  const chipN = (v, malo) => !v ? '0' : `<span class="chip ${malo ? 'bad' : 'warn'}">${fmt(v)}</span>`;
+  tabla('tInc', [
+    {k:'k', t: INC_VISTA === 'patente' ? 'Vehículo' : INC_VISTA === 'chofer' ? 'Chofer' : 'Día', l:1, ft:v => INC_VISTA === 'fecha' ? fdI(v) : v, f:v => `<b>${esc(INC_VISTA === 'fecha' ? fdI(v) : v)}</b>`},
+    {k:'km', t:'Km', f:v => fmt(v)},
+    {k:'ex', t:'Excesos de velocidad', f:(v, o) => chipN(v, o.ex100 > 5)},
+    {k:'tExc', t:'Tiempo en exceso', f:v => v >= 0.5 ? mins(v / 60) : '–'},
+    {k:'ac', t:'Aceleraciones bruscas', f:(v, o) => chipN(v, o.ac100 > 30)},
+    {k:'fr', t:'Frenadas bruscas', f:(v, o) => chipN(v, o.fr100 > 10)},
+    {k:'gi', t:'Giros bruscos', f:v => chipN(v, false)},
+    {k:'inc', t:'Total incidentes', f:v => `<b>${fmt(v)}</b>`},
+    {k:'inc100', t:'Incidentes c/100 km', f:v => isFinite(v) ? `<span class="chip ${v > 60 ? 'bad' : v > 30 ? 'warn' : 'ok'}">${fmt(v, 1)}</span>` : '–'},
+    {k:'scoreGps', t:'Puntaje YPF', f:v => isFinite(v) ? `<b style="color:${v >= 80 ? 'var(--ok)' : v >= 65 ? 'var(--warn)' : 'var(--bad)'}">${fmt(v)}</b>` : '–'},
+    {k:'principal', t: INC_VISTA === 'patente' ? 'Chofer principal' : 'Vehículos', l:1, f:v => `<span style="color:var(--muted)">${esc(v.slice(0, 3).join(', ') || '–')}</span>`},
+  ], I, o => INC_VISTA === 'patente' ? o.k === $('fVeh').value : INC_VISTA === 'chofer' ? o.k === $('fCho').value : false,
+     o => { if (INC_VISTA === 'patente') { $('fVeh').value = $('fVeh').value === o.k ? '' : o.k; render(); }
+            else if (INC_VISTA === 'chofer') { $('fCho').value = $('fCho').value === o.k ? '' : o.k; render(); }
+            else { $('fDesde').value = $('fHasta').value = o.k; document.querySelectorAll('#rapidos button').forEach(x => x.classList.remove('on')); render(); } });
+
+  /* ---- repartos ---- */
+  const R = agrupar(regs, 'reparto').filter(o => o.k && o.k !== 'null');
+  R.forEach(o => { o.ralCosto = o.hr * p.lh * p.precio; o.moviles = Object.keys(o.otros); });
+  const fdS = s => s ? s.split('-').reverse().join('/') : '';
+  $('subRep').textContent = `Cada día se imputa al reparto en el que salió el móvil según la Planilla de Salidas Diarias${INFO.salDesde ? ' (desde ' + fdS(INFO.salDesde) + ')' : ''}  · se filtra por el período elegido arriba · litros consumidos = km de cada día ÷ km/L del tramo entre cargas de ese móvil · clic en una fila para filtrar`;
+  if (R.length) tabla('tRep', [
+    {k:'k', t:'Reparto', ft:v => 'Reparto ' + v, f:v => `<b>Reparto ${esc(v)}</b>`},
+    {k:'nd', t:'Días', f:v => fmt(v)}, {k:'km', t:'Km', f:v => fmt(v)}, {k:'kmd', t:'Km/día', f:v => fmt(v)},
+    {k:'hm', t:'Horas motor/día', f:v => isFinite(v) ? fmt(v, 1) + ' h' : '–'},
+    {k:'ralMin', t:'Ralentí min/día', f:(v, o) => isFinite(v) ? `<span class="chip ${o.ralPct > 30 ? 'bad' : o.ralPct > 18 ? 'warn' : 'ok'}">${fmt(v)} min · ${fmt(o.ralPct)}%</span>` : '–'},
+    {k:'ralCosto', t:'Ralentí $', f:v => v >= 1000 ? plata(v) : '–'},
+    {k:'litE', t:'Litros consumidos', f:v => v ? fmt(v) : '–'}, {k:'impE', t:'Gasto', f:v => v ? plata(v) : '–'},
+    {k:'kml', t:'Km/L', f:v => isFinite(v) ? `<b>${fmt(v, 1)}</b>` : '–'},
+    {k:'pkm', t:'$ por km', f:v => isFinite(v) ? '$ ' + fmt(v) : '–'},
+    {k:'moviles', t:'Móviles', l:1, f:v => `<span style="color:var(--muted)">${esc(v.join(', '))}</span>`},
+  ], R, o => o.k === $('fRep').value, o => { $('fRep').value = $('fRep').value === o.k ? '' : o.k; render(); });
+  else $('tRep').innerHTML = '<div class="vacio">Sin días con planilla de salidas en este período. Se completa a partir de la primera planilla leída.</div>';
+  $('subCho').textContent = `Puntaje 0–100 que premia al más ahorrador y mejor conductor: ${PESOS.map(([, t, w]) => t + ' ' + w + '%').join(' · ')}. `
+    + `Km/L medido: solo tramos completos entre dos cargas (odómetro GPS) donde el chofer manejó al menos el 80% de los km · "vs su camión" y "Ahorro": contra el rendimiento promedio de esos mismos camiones · `
+    + `entra al ranking con ${MIN_DIAS} días y ${MIN_KM} km; el rendimiento pesa con ${MIN_TRAMOS} tramos y ${MIN_LITROS} litros medidos · `
+    + `el chofer de cada día sale de la Planilla de Salidas Diarias${INFO.salDesde ? ' (desde ' + fdS(INFO.salDesde) + ')' : ''}; los días anteriores se estiman por quién cargó combustible en ese camión (“est.”) · clic en un chofer para filtrar`;
+
+  /* ---- choferes ---- */
+  const col = s => s >= 80 ? 'var(--ok)' : s >= 65 ? 'var(--warn)' : 'var(--bad)';
+  const sig = (v, d = 0, suf = '') => !isFinite(v) ? '–' : `<span style="color:${v > 0.05 ? 'var(--ok)' : v < -0.05 ? 'var(--bad)' : 'var(--muted)'}">${v > 0 ? '+' : ''}${fmt(v, d)}${suf}</span>`;
+  const det = o => o.partes ? PESOS.map(([k, t, w]) => `${t} (${w}%): ${isFinite(o.partes[k]) ? fmt(o.partes[k]) : 'sin dato'}`).join('\n') : '';
+  const rangoEst = {ok: 0, parcial: 1, eval: 2};
+  C.sort((a, b) => rangoEst[a.estado] - rangoEst[b.estado] || (isFinite(b.score) ? b.score : -1) - (isFinite(a.score) ? a.score : -1) || b.km - a.km);
+  let pos = 0; C.forEach(o => o.pos = o.estado === 'eval' ? NaN : ++pos);
+  tabla('tCho', [
+    {k:'pos', t:'#', f:(v, o) => isFinite(v) ? (['🥇','🥈','🥉'][v - 1] || v) : ''},
+    {k:'k', t:'Chofer', l:1, f:(v, o) => `<b>${esc(v)}</b>${o.estado === 'parcial' ? '<div style="font-size:11px;color:var(--warn)">sin rendimiento medido todavía</div>' : o.estado === 'eval' ? `<div style="font-size:11px;color:var(--muted)">en evaluación: ${o.nd} de ${MIN_DIAS} días · ${fmt(o.km)} de ${MIN_KM} km</div>` : ''}`},
+    {k:'score', t:'Puntaje', f:(v, o) => !isFinite(v) ? '–' : `<span class="score" title="${esc(det(o))}"><b style="color:${col(v)}">${fmt(v)}</b><span class="bar"><i style="width:${v}%;background:${col(v)}"></i></span><span style="font-size:11px;color:${o.tend > 0 ? 'var(--ok)' : o.tend < 0 ? 'var(--bad)' : 'var(--muted)'}">${isFinite(o.tend) && Math.abs(o.tend) >= 0.5 ? (o.tend > 0 ? '+' : '') + fmt(o.tend) : ''}</span></span>`},
+    {k:'kml', t:'Km/L medido', f:(v, o) => o.nTr ? `<b style="${o.medido ? '' : 'color:var(--muted)'}">${fmt(v, 2)}</b> <span style="color:var(--muted);font-size:11px">(${o.nTr} tramo${o.nTr > 1 ? 's' : ''})</span>` : '–'},
+    {k:'vsCam', t:'vs su camión', f:v => sig(v, 1, '%')},
+    {k:'ahorroL', t:'Ahorro L', f:v => sig(v, 0, ' L')},
+    {k:'ahorro$', t:'Ahorro $', f:v => !isFinite(v) || Math.abs(v) < 500 ? '–' : `<span style="color:${v > 0 ? 'var(--ok)' : 'var(--bad)'}">${v > 0 ? '+' : '−'}${plata(Math.abs(v))}</span>`},
+    {k:'litTr', t:'Litros medidos', f:v => v ? fmt(v) : '–'},
+    {k:'litros', t:'Litros cargados', f:(v, o) => v ? `${fmt(v)} <span style="color:var(--muted);font-size:11px">(${o.ncargas})</span>` : '–'},
+    {k:'ralMin', t:'Ralentí min/día', f:(v, o) => isFinite(v) ? `<span class="chip ${o.ralPct > 30 ? 'bad' : o.ralPct > 18 ? 'warn' : 'ok'}" title="${fmt(o.ralPct)}% del tiempo de motor">${fmt(v)} min · ${fmt(o.ralPct)}%</span>` : '–'},
+    {k:'inc100', t:'Incidentes c/100 km', f:(v, o) => o.km ? `<span title="${fmt(o.inc)} incidentes en ${fmt(o.km)} km">${fmt(v, 1)}</span>` : '–'},
+    {k:'ex100', t:'Excesos c/100 km', f:(v, o) => o.km ? `<span title="${fmt(o.ex)} excesos en ${fmt(o.km)} km">${fmt(v, 1)}</span>` : '–'},
+    {k:'scoreGps', t:'Centro Monit.', f:v => isFinite(v) ? fmt(v) : '–'},
+    {k:'km', t:'Km', f:(v, o) => o.km ? fmt(v) : '<span style="color:var(--muted)" title="El móvil no está en el Centro de Monitoreo">sin GPS</span>'},
+    {k:'nd', t:'Días', f:(v, o) => `${fmt(v)}${o.dEst.size ? ` <span style="color:var(--warn);font-size:11px" title="Días sin Planilla de Salidas: el chofer se estimó por quién cargó combustible en ese camión">(${o.dEst.size} est.)</span>` : ''}`},
+    {k:'principal', t:'Vehículos', l:1, f:v => `<span style="color:var(--muted)">${esc(v.slice(0, 3).join(', '))}</span>`},
+  ], C, o => o.k === $('fCho').value, o => { $('fCho').value = $('fCho').value === o.k ? '' : o.k; render(); });
+  const top = C.filter(o => o.estado === 'ok' && isFinite(o.score))[0];
+  $('premio').innerHTML = !top
+    ? `⏳ Todavía no hay choferes con datos suficientes para premiar (mínimo ${MIN_DIAS} días, ${MIN_KM} km y ${MIN_TRAMOS} tramos medidos entre cargas con ${MIN_LITROS} litros). El ranking se completa a medida que se acumulan días de planilla y cargas.`
+    : `🏆 <b>${esc(top.k)}</b> es el chofer más ahorrador y mejor conductor del período · puntaje ${fmt(top.score)}`
+      + (isFinite(top.vsCam) ? ` · rindió ${top.vsCam >= 0 ? fmt(top.vsCam, 1) + '% más' : fmt(-top.vsCam, 1) + '% menos'} que el promedio de su camión` : '')
+      + (top.ahorroL > 0.5 ? ` · ahorró ${fmt(top.ahorroL)} L (${plata(top.ahorro$)})` : '');
+
+  tendencia(regs, desde, hasta, p.obj);
+}
+
+/* Filtros por columna en cada cuadro (como en Excel): un desplegable debajo de cada título.
+   Columnas de texto: se elige un valor de la lista. Columnas de números: mayores/menores al promedio, los más altos o más bajos, con o sin dato.
+   Se pueden combinar varias columnas y se mantienen cuando el tablero se actualiza solo. */
+const FIL = {};
+const sinHtml = h => String(h ?? '').replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
+const OPC_NUM = [['>prom', 'Mayores al promedio'], ['<prom', 'Menores al promedio'], ['top3', 'Los 3 más altos'], ['bot3', 'Los 3 más bajos'], ['top5', 'Los 5 más altos'], ['bot5', 'Los 5 más bajos'], ['dato', 'Con dato'], ['nodato', 'Sin dato (–)']];
+function tabla(id, cols, data, esSel, alClic, alFiltrar) {
+  const o = orden[id];
+  if (o) data = data.slice().sort((a, b) => { const x = a[o.k], y = b[o.k];
+    const r = typeof x === 'number' || typeof y === 'number' ? (isFinite(x) ? x : -1e9) - (isFinite(y) ? y : -1e9) : String(x).localeCompare(String(y));
+    return o.asc ? r : -r; });
+  const fil = FIL[id] ||= {};
+  const celdas = data.map(r => cols.map(c => c.f ? c.f(r[c.k], r) : esc(r[c.k])));
+  // texto para filtrar: el valor de la columna (no lo que se agrega abajo, como "en evaluación")
+  const textos = data.map((r, i) => cols.map((c, j) => { const v = r[c.k];
+    return c.ft ? String(c.ft(v, r) ?? '') : typeof v === 'string' ? v : Array.isArray(v) ? String(v[0] ?? '') : sinHtml(celdas[i][j]); }));
+  const valor = (c, r) => { const v = c.fv ? c.fv(r) : r[c.k]; return typeof v === 'number' && isFinite(v) ? v : NaN; };
+  const esNum = cols.map(c => c.k !== 'k' && data.some(r => isFinite(valor(c, r))) && data.every(r => { const v = c.fv ? c.fv(r) : r[c.k]; return v == null || typeof v === 'number'; }));
+  // qué filas pasa cada filtro numérico (se calcula sobre todas las filas del cuadro)
+  const pasaNum = (j, f) => { const c = cols[j], vals = data.map(r => valor(c, r)), conDato = vals.filter(isFinite);
+    const prom = conDato.length ? sum(conDato) / conDato.length : NaN, ord = conDato.slice().sort((a, b) => b - a);
+    return vals.map(v => f === 'dato' ? isFinite(v) : f === 'nodato' ? !isFinite(v) : !isFinite(v) ? false
+      : f === '>prom' ? v > prom : f === '<prom' ? v < prom
+      : f.startsWith('top') ? v >= ord[Math.min(+f.slice(3), ord.length) - 1] : v <= ord[Math.max(ord.length - +f.slice(3), 0)]); };
+  const visibles = () => { let ok = data.map(() => true);
+    cols.forEach((c, j) => { const f = fil[c.k]; if (!f) return;
+      if (esNum[j] && f.startsWith('#')) { const p = pasaNum(j, f.slice(1)); ok = ok.map((x, i) => x && p[i]); }
+      else ok = ok.map((x, i) => x && textos[i][j] === f); });
+    return data.map((r, i) => i).filter(i => ok[i]); };
+  const cuerpo = () => { const vis = visibles();
+    $(id).querySelector('tbody').innerHTML = vis.length ? vis.map(i => `<tr data-i="${i}" class="${esSel(data[i]) ? 'sel' : ''}">${cols.map((c, j) => `<td class="${c.l ? 'l' : ''}">${celdas[i][j]}</td>`).join('')}</tr>`).join('')
+      : `<tr><td colspan="${cols.length}" class="vacio">Ninguna fila cumple los filtros</td></tr>`;
+    $(id).querySelectorAll('tbody tr[data-i]').forEach(tr => tr.onclick = () => alClic(data[+tr.dataset.i]));
+    const n = Object.values(fil).filter(Boolean).length, cu = $(id + '_cuenta');
+    if (cu) cu.innerHTML = n ? `<b>Filtrado:</b> mostrando ${vis.length} de ${data.length} · <a href="#" data-limpia="${id}">quitar los filtros de este cuadro</a>` : '';
+    if (alFiltrar) alFiltrar(vis.map(i => data[i]));
+  };
+  const opciones = (c, j) => {
+    const sel = fil[c.k] || '';
+    let ops = esNum[j] ? OPC_NUM.map(([v, t]) => ['#' + v, t])
+      : [...new Set(textos.map(t => t[j]).filter(t => t && t !== '–'))].sort((a, b) => a.localeCompare(b, 'es', {numeric: true})).map(t => [t, t]);
+    if (sel && !ops.some(([v]) => v === sel)) ops.unshift([sel, sel]);
+    return `<option value="">Todos</option>` + ops.map(([v, t]) => `<option value="${esc(v)}"${v === sel ? ' selected' : ''}>${esc(t)}</option>`).join('');
+  };
+  $(id).innerHTML = `<thead><tr>${cols.map(c => `<th class="${c.l ? 'l' : ''}" data-k="${c.k}">${c.t}${o && o.k === c.k ? (o.asc ? ' ▲' : ' ▼') : ''}</th>`).join('')}</tr>
+    <tr class="filtro">${cols.map((c, j) => `<th><select data-k="${c.k}" title="Filtrar por ${esc(sinHtml(c.t))}">${opciones(c, j)}</select></th>`).join('')}</tr></thead><tbody></tbody>`;
+  if (!$(id + '_cuenta')) $(id).insertAdjacentHTML('afterend', `<div class="cuenta" id="${id}_cuenta"></div>`);
+  $(id).querySelectorAll('thead tr:first-child th').forEach(th => th.onclick = () => { const k = th.dataset.k; orden[id] = {k, asc: orden[id]?.k === k ? !orden[id].asc : false}; render(); });
+  $(id).querySelectorAll('tr.filtro select').forEach(sl => { sl.classList.toggle('on', !!sl.value); sl.onclick = e => e.stopPropagation(); sl.onchange = () => { fil[sl.dataset.k] = sl.value; sl.classList.toggle('on', !!sl.value); cuerpo(); }; });
+  cuerpo();
+}
+document.addEventListener('click', e => { const a = e.target.closest('[data-limpia]'); if (!a) return; e.preventDefault(); FIL[a.dataset.limpia] = {}; render(); });
+
+function barras(el, items, val, lab, prom, col, fmtV) {
+  const W = 640, h = 26, L = 80, R = 70, H = items.length * h + 22, max = Math.max(...items.map(val), prom) * 1.1 || 1;
+  const x = v => L + (W - L - R) * v / max;
+  let s = `<svg viewBox="0 0 ${W} ${H}" width="100%">`;
+  items.forEach((it, i) => { const y = i * h + 2, v = val(it);
+    s += `<text x="${L - 8}" y="${y + 16}" text-anchor="end" font-size="12">${lab(it)}</text><rect x="${L}" y="${y + 5}" width="${Math.max(x(v) - L, 1)}" height="${h - 10}" rx="3" fill="${col(it)}"/><text x="${x(v) + 6}" y="${y + 16}" font-size="12">${fmtV(v)}</text>`; });
+  if (prom) { const px = x(prom); s += `<line x1="${px}" x2="${px}" y1="0" y2="${H - 16}" stroke="#132230" stroke-dasharray="4 3"/><text x="${px}" y="${H - 3}" text-anchor="middle" font-size="11" fill="#6a7b8c">promedio ${fmtV(prom)}</text>`; }
+  $(el).innerHTML = s + '</svg>';
+}
+function motor(el, items) {
+  const W = 640, h = 26, L = 80, R = 150, H = items.length * h + 8, max = Math.max(10, ...items.map(o => o.hm));
+  const x = v => (W - L - R) * v / max;
+  let s = `<svg viewBox="0 0 ${W} ${H}" width="100%">`;
+  items.forEach((o, i) => { const y = i * h + 2, mov = o.hm - o.hrd;
+    s += `<text x="${L - 8}" y="${y + 16}" text-anchor="end" font-size="12">${o.k}</text>
+    <rect x="${L}" y="${y + 5}" width="${x(mov)}" height="${h - 10}" fill="#0a6fb5" rx="2"/>
+    <rect x="${L + x(mov)}" y="${y + 5}" width="${x(o.hrd)}" height="${h - 10}" fill="${o.ralPct > 30 ? '#d64545' : '#e19a2b'}" rx="2"/>
+    <text x="${L + x(o.hm) + 6}" y="${y + 16}" font-size="12">${fmt(o.hm, 1)} h · ${mins(o.hrd)} ralentí</text>`; });
+  $(el).innerHTML = s + '</svg>';
+}
+function tendencia(regs, desde, hasta, obj) {
+  const cargas = regs.cargas || [];
+  const dias = (new Date(hasta) - new Date(desde)) / 864e5 + 1, porDia = dias <= 31;
+  const clave = f => { if (porDia) return f; const d = new Date(f + 'T00:00'); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return iso(d); };
+  const g = {};
+  cargas.forEach(c => { const o = g[clave(c.fecha)] ||= {l: 0, $: 0, kmT: 0, litT: 0}; o.l += c.litros; o.$ += c.importe; o.kmT += c.kmT; o.litT += c.litT; });
+  const pts = Object.entries(g).sort().map(([k, o]) => ({k, l: o.l, $: o.$, kml: o.litT > 0 ? o.kmT / o.litT : NaN}));
+  $('subTend').textContent = `Litros cargados por ${porDia ? 'día' : 'semana'} (barras) y km por litro (línea) · objetivo ${fmt(obj, 1)} km/L`;
+  if (!pts.length) { $('gTend').innerHTML = '<div class="vacio">Sin cargas en este período</div>'; return; }
+  const W = 640, H = 240, m = {l: 44, r: 44, t: 16, b: 30};
+  const maxL = Math.max(...pts.map(p => p.l)) * 1.15, bw = (W - m.l - m.r) / pts.length;
+  const kvals = pts.map(p => p.kml).filter(isFinite).concat(obj), kmin = Math.max(0, Math.min(...kvals) - .5), kmax = Math.max(...kvals) + .5;
+  const x = i => m.l + bw * (i + .5), yl = v => H - m.b - (H - m.t - m.b) * v / maxL, yk = v => H - m.b - (H - m.t - m.b) * (v - kmin) / (kmax - kmin);
+  let s = `<svg viewBox="0 0 ${W} ${H}" width="100%">`;
+  for (let i = 0; i <= 4; i++) { const v = maxL * i / 4; s += `<line x1="${m.l}" x2="${W - m.r}" y1="${yl(v)}" y2="${yl(v)}" stroke="#eef2f6"/><text x="${m.l - 6}" y="${yl(v) + 4}" text-anchor="end" font-size="10" fill="#6a7b8c">${fmt(v)}</text>`; }
+  const paso = Math.ceil(pts.length / 10);
+  pts.forEach((p, i) => { s += `<rect x="${x(i) - bw * .35}" y="${yl(p.l)}" width="${bw * .7}" height="${H - m.b - yl(p.l)}" fill="#cfe2f2" rx="2"><title>${p.k}: ${fmt(p.l)} L · $ ${fmt(p.$)}</title></rect>`;
+    if (i % paso === 0 || i === pts.length - 1) s += `<text x="${x(i)}" y="${H - 10}" text-anchor="middle" font-size="10" fill="#6a7b8c">${p.k.slice(8, 10)}/${p.k.slice(5, 7)}</text>`; });
+  const kp = pts.map((p, i) => [i, p.kml]).filter(([, v]) => isFinite(v));
+  if (kp.length) {
+    s += `<line x1="${m.l}" x2="${W - m.r}" y1="${yk(obj)}" y2="${yk(obj)}" stroke="#1f9d74" stroke-dasharray="5 4"/><text x="${W - m.r}" y="${yk(obj) - 6}" text-anchor="end" font-size="11" fill="#1f9d74">objetivo ${fmt(obj, 1)} km/L</text>`;
+    if (kp.length > 1) s += `<polyline fill="none" stroke="#0a6fb5" stroke-width="2.5" points="${kp.map(([i, v]) => x(i) + ',' + yk(v)).join(' ')}"/>`;
+    kp.forEach(([i, v]) => s += `<circle cx="${x(i)}" cy="${yk(v)}" r="4" fill="#0a6fb5"><title>${fmt(v, 2)} km/L</title></circle><text x="${x(i)}" y="${yk(v) - 8}" text-anchor="middle" font-size="10" fill="#0a6fb5">${fmt(v, 1)}</text>`);
+  }
+  s += `<text x="${m.l - 6}" y="${m.t - 4}" text-anchor="end" font-size="10" fill="#6a7b8c">litros</text>`;
+  $('gTend').innerHTML = s + '</svg>';
+}
+
+/* ============================== semáforo de las consultas del bot ============================== */
+const hace = t => { if (!t) return 'nunca'; const m = Math.round((Date.now() - new Date(t)) / 6e4);
+  return m < 1 ? 'recién' : m < 60 ? `hace ${m} min` : m < 1440 ? `hace ${Math.floor(m / 60)} h ${m % 60} min` : `hace ${Math.floor(m / 1440)} días`; };
+function luzDe(c) {
+  if (!c || !c.intento) return 'gris';
+  const edadH = c.ultimo_ok ? (Date.now() - new Date(c.ultimo_ok)) / 36e5 : Infinity;
+  return c.ok && edadH <= (c.max_horas || 2) ? 'verde' : 'roja';
+}
+function renderConsultas() {
+  const datosViejos = !INFO.actualizado || (Date.now() - INFO.actualizado) / 6e4 > 40;
+  const filas = CONSULTAS.length ? CONSULTAS : [];
+  $('consultas').innerHTML = (datosViejos ? `<div class="cons"><span class="luz roja"></span><div><b>El bot no publicó datos nuevos</b><div class="d">última publicación ${INFO.actualizado ? hace(INFO.actualizado) : 'desconocida'} · revisá Actions en GitHub</div></div></div>` : '')
+    + (filas.length ? filas.map(c => { const l = luzDe(c);
+      return `<div class="cons"><span class="luz ${l}"></span><div><b>${esc(c.nombre)}</b>
+        <div class="d">${l === 'gris' ? 'todavía no se consultó con esta versión del bot' : l === 'verde' ? `✔ consultado bien ${hace(c.ultimo_ok)}` : `✖ ${c.ok ? 'sin datos nuevos' : 'falló'} ${hace(c.intento)} · última vez bien: ${hace(c.ultimo_ok)}`}</div>
+        ${c.detalle ? `<div class="d">${esc(c.detalle)}</div>` : ''}</div></div>`; }).join('')
+      : '<div class="cons"><span class="luz gris"></span><div><b>Esperando la próxima corrida del bot</b><div class="d">en unos minutos aparece el estado de cada consulta</div></div></div>');
+  const porClave = Object.fromEntries(CONSULTAS.map(c => [c.clave, c]));
+  document.querySelectorAll('.semcard').forEach(el => {
+    const nec = el.dataset.nec.split(','), malas = nec.filter(k => luzDe(porClave[k]) !== 'verde');
+    const nombres = k => (porClave[k] && porClave[k].nombre) || k;
+    if (!CONSULTAS.length) { el.style.display = 'none'; return; }
+    el.style.display = '';
+    el.className = 'semcard ' + (malas.length || datosViejos ? 'roja' : 'verde');
+    el.innerHTML = malas.length || datosViejos ? `<i></i>Datos incompletos` : `<i></i>Consultó todo`;
+    el.title = (malas.length ? 'No se pudo consultar:\n• ' + malas.map(nombres).join('\n• ') + '\n\n' : '') + 'Este cuadro usa:\n• ' + nec.map(nombres).join('\n• ');
+  });
+}
+
+/* ============================== carga y actualización automática ============================== */
+function estadoDatos() {
+  const fd = s => s ? s.split('-').reverse().join('/') : '–';
+  const a = INFO.actualizado, min = a ? Math.round((Date.now() - a) / 60000) : null;
+  const viejo = min == null || min > (window.NUBE ? 40 : 30);
+  $('estado').style.background = viejo ? '#fbe3e3' : '#e2f5ee';
+  $('estado').style.color = viejo ? '#a12f2f' : '#16704f';
+  $('estado').innerHTML = (a ? `Datos actualizados ${a.toLocaleString('es-AR', {hour12: false})}${viejo ? (window.NUBE ? ' · ⚠ el bot no está actualizando: revisá Actions en GitHub' : ' · ⚠ el bot no está actualizando: abrí iniciar_bot.bat') : ''}` : (window.NUBE ? 'Todavía no hay datos publicados' : 'No se encontró datos.js: iniciá el bot con iniciar_bot.bat'))
+    + ` · Recorridos y manejo desde ${fd(INFO.recDesde)} · Cargas desde ${fd(INFO.carDesde)} · Planilla de salidas desde ${INFO.salDesde ? fd(INFO.salDesde) : '— (se lee todos los días a las 9:00)'}`;
+}
+let primeraCarga = true;
+function cargar() {
+  if (window.NUBE) return NUBE.cargar(() => {
+    prepararDatos(window.DATOS_YPF); llenarFiltros();
+    HOY = new Date();
+    if (primeraCarga) { primeraCarga = false; aplicarRapido('mes'); } else render();
+    estadoDatos(); renderConsultas(); }, () => estadoDatos());
+  const sc = document.createElement('script');
+  sc.src = 'datos.js?t=' + Date.now();
+  sc.onload = () => { sc.remove(); if (!window.DATOS_YPF) return;
+    prepararDatos(window.DATOS_YPF); llenarFiltros();
+    HOY = new Date();
+    if (primeraCarga) { primeraCarga = false; aplicarRapido('mes'); } else render();
+    estadoDatos(); renderConsultas(); };
+  sc.onerror = () => { sc.remove(); estadoDatos(); };
+  document.body.appendChild(sc);
+}
+cargar();
+setInterval(cargar, window.NUBE ? 120000 : 60000);
+</script>
+</body>
+</html>
