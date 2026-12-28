@@ -191,6 +191,31 @@ def campo_email_solo(driver):
     return None
 
 
+COMILLAS = "\"'“”"
+
+
+def diagnostico_email(driver, campo, usuario):
+    """Explica por qué YPF no aceptó el email, sin mostrarlo (el registro de Actions es público)."""
+    forma = "parece un email" if re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", usuario) else "NO parece un email"
+    log(f"  YPF_USUARIO: {forma} · arrobas: {usuario.count('@')} · con espacios: {'sí' if len(usuario.split()) > 1 else 'no'}"
+        f" · con comillas: {'sí' if usuario.strip(COMILLAS) != usuario else 'no'}")
+    try:
+        escrito = campo.get_attribute("value") or ""
+        valido = driver.execute_script("return arguments[0].validity ? arguments[0].validity.valid : null;", campo)
+        log(f"  campo de email: {'igual a YPF_USUARIO' if escrito == usuario else 'distinto de YPF_USUARIO'} · válido para el navegador: {valido}")
+    except WebDriverException:
+        log("  el campo de email ya no está en la página")
+    try:
+        txt = driver.find_element(By.TAG_NAME, "body").text
+        if usuario:
+            txt = re.sub(re.escape(usuario), "<usuario>", txt, flags=re.I)
+        txt = re.sub(r"\S+@\S+", "<email>", txt)[:300].replace("\n", " / ")
+        pagina = re.sub(r"[?#].*", "", driver.current_url)
+        log(f"  página: {pagina} · texto: {txt}")
+    except WebDriverException:
+        pass
+
+
 SSO_YPF_EN_RUTA = "https://produccionypfyer.everilion.com/ilionMVC/custom/YPF/AuthServices/SignIn"
 
 
@@ -231,6 +256,7 @@ def asegurar_sesion(driver, url):
             WebDriverWait(driver, 25).until(lambda d: hay_formulario_login(d))
         except TimeoutException:
             driver.save_screenshot(str(DIR_CAPTURA / "error_login_ypf.png"))
+            diagnostico_email(driver, email, usuario)
             raise RuntimeError("Después del email no apareció la contraseña. Mirá captura/error_login_ypf.png")
 
     # Paso 2: contraseña (en YPF en Ruta la pantalla trae email y contraseña juntos y el botón dice "Continuar")
