@@ -171,8 +171,6 @@ URLS_POR_DEFECTO = """
 # Agregado automáticamente en la nube (el secreto CONFIG_ENV no traía URLS_DATOS)
 URL_LOGIN=https://monitoreoruta.com/OnlineTracking/Index/es
 URLS_DATOS=https://monitoreoruta.com/OnlineTracking/Index/es
-  https://produccionypfyer.everilion.com/ilionMVC/custom/YPF/Suministro/Index
-  https://produccionypfyer.everilion.com/ilionMVC/custom/YPF/Tarjeta/Index
 """
 
 
@@ -182,7 +180,7 @@ def completar_config():
     texto = f.read_text(encoding="utf-8", errors="ignore") if f.exists() else ""
     if not re.search(r"^URLS?_DATOS\s*=", texto, re.M):
         f.write_text(texto.rstrip("\n") + "\n" + URLS_POR_DEFECTO, encoding="utf-8")
-        print("config.env: sin URLS_DATOS, uso las direcciones del Centro de Monitoreo y YPF en Ruta", flush=True)
+        print("config.env: sin URLS_DATOS, uso la dirección del Centro de Monitoreo", flush=True)
 
 
 def corrida():

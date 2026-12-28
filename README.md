@@ -12,13 +12,13 @@ y publica el tablero de gestión de flota.
 ## Cargas de combustible
 - Salen de `nuevo.monitoreoruta.com` → Analítica → Proyección Consumo Combustible, con el mismo usuario
   del Centro de Monitoreo. Se leen cada 30 minutos (`leer_cargas_monitoreo`).
-- Esa pantalla solo trae los vehículos con GPS, desde que lo tienen. Las cargas de Suministro (YPF en Ruta)
-  se conservan y se juntan sin duplicar (`unir_cargas`). Si Suministro rechaza el login, se prueba una vez por día.
+- Esa pantalla solo trae los vehículos con GPS, desde que lo tienen. Las cargas viejas de Suministro (YPF en Ruta)
+  se conservan y se juntan sin duplicar (`unir_cargas`). Suministro y Tarjetas ya no se consultan.
 
 ## Secretos (Settings → Secrets and variables → Actions)
 | Nombre | Qué es |
 |---|---|
-| `CONFIG_ENV` | Usuario y clave de YPF (`YPF_USUARIO=...`, `YPF_CLAVE=...`). Si no trae `URLS_DATOS`, se usan Centro de Monitoreo + Suministro + Tarjeta. |
+| `CONFIG_ENV` | Usuario y clave de YPF (`YPF_USUARIO=...`, `YPF_CLAVE=...`). Si no trae `URLS_DATOS`, se usa el Centro de Monitoreo. |
 | `WEB_CLAVE` | Clave para abrir el tablero (mínimo 10 caracteres). |
 | `CLAVE_ESTADO` | Clave interna para guardar el historial encriptado. No cambiarla: se pierde el historial. |
 

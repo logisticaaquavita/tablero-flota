@@ -904,9 +904,7 @@ DESCUBRIR_MENU = False   # solo se leen las pantallas de consulta listadas en co
 
 
 ESPERA_YPF_SEG = int(os.getenv("ESPERA_YPF_SEG", "6"))
-ARCHIVO_CONSUMOS = DIR_CAPTURA / "consumos_historial.json"
-ARCHIVO_TARJETAS = DIR_CAPTURA / "tarjetas.json"
-HORAS_TARJETAS = 12          # las tarjetas cambian poco: se releen 2 veces por día
+ARCHIVO_CONSUMOS = DIR_CAPTURA / "consumos_historial.json"   # cargas viejas de Suministro: se conservan, ya no se leen nuevas
 
 
 # ------------------------------------------- estado de cada consulta (semáforo del tablero)
@@ -918,8 +916,6 @@ CONSULTAS = [  # clave, nombre que ve el usuario, cada cuántas horas como máxi
     ("alertas", "Centro de Monitoreo · Alertas del Monitor (baches, excesos, frenadas y demás eventos)", 2),
     ("planilla", "Planilla de Salidas Diarias (chofer y reparto de cada móvil)", 24),
     ("cargas", "Centro de Monitoreo · Cargas (litros, $, estación, sospechosas y desvíos)", 2),
-    ("suministro", "YPF en Ruta · Suministro (respaldo: cargas de vehículos sin GPS)", 26),
-    ("tarjetas", "YPF en Ruta · Tarjetas (patente de cada tarjeta)", 26),
 ]
 
 
@@ -948,60 +944,6 @@ def _leer_json(f, defecto):
         return json.loads(f.read_text(encoding="utf-8"))
     except Exception:
         return defecto
-
-
-def _num(v):
-    """'46,280' -> 46.28 · '119633,8000' -> 119633.8 · '819.819,11 $' -> 819819.11"""
-    t = re.sub(r"[^\d,.\-]", "", str(v or ""))
-    if not t:
-        return None
-    if "," in t and "." in t:
-        t = t.replace(".", "").replace(",", ".") if t.rfind(",") > t.rfind(".") else t.replace(",", "")
-    elif "," in t:
-        t = t.replace(",", ".")
-    try:
-        return float(t)
-    except ValueError:
-        return None
-
-
-def _col(fila, *claves):
-    """Busca un valor por nombre de columna (sin acentos, mayúsculas indistintas)."""
-    import unicodedata
-    norm = lambda x: unicodedata.normalize("NFD", str(x)).encode("ascii", "ignore").decode().upper().strip()
-    idx = {norm(k): v for k, v in fila.items()}
-    for c in claves:
-        if norm(c) in idx:
-            return idx[norm(c)]
-    return None
-
-
-def normalizar_consumo(r):
-    return {
-        "Fecha": _col(r, "FECHA"),
-        "Patente": (_col(r, "IDENTIFICACION", "MATRICULAS") or "").strip().upper(),
-        "Conductor": (_col(r, "CONDUCTOR", "NOMBRE") or "").strip(),
-        "DNI": _col(r, "NRO IDENTIFICACION CONDUCTOR", "NROIDENCON"),
-        "Litros": _num(_col(r, "L/U", "UNIDAD")),
-        "Importe": _num(_col(r, "IMPORTE")),
-        "Odometro": _num(_col(r, "ODOMETRO", "TIPOMATRICULAS")),
-        "Estacion": (_col(r, "ESTABLECIMIENTO") or "").strip(),
-        "Localidad": (_col(r, "LOCALIDAD") or "").strip(),
-        "Producto": (_col(r, "PRODUCTO") or "").strip(),
-        "Tarjeta": _col(r, "TARJETA"),
-        "Origen": _col(r, "ORIGEN DE TRANSACCION"),
-    }
-
-
-def normalizar_tarjeta(r):
-    return {
-        "Tarjeta": _col(r, "NRO. DE TARJETA", "NumeroTarjeta"),
-        "Tipo": _col(r, "TIPO TARJETA"),
-        "Patente": (_col(r, "IDENTIFICACION", "Identificacion") or "").strip().upper(),
-        "PerfilProducto": _col(r, "PERFIL PRODUCTO"),
-        "SaldoDisponible": _num(_col(r, "DISPONIBLE", "Disponible")),
-        "EstadoTarjeta": _col(r, "ESTADO"),
-    }
 
 
 # ----------------------------------------------- Reportes históricos (Centro de Monitoreo)
@@ -1534,7 +1476,6 @@ API_CARGAS = "https://api.trackiot.io/analytics/api/dashboards/pipeline-8ecd4e6d
 ARCHIVO_CARGAS = DIR_CAPTURA / "cargas_monitoreo.json"
 ARCHIVO_PROYECCION = DIR_CAPTURA / "proyeccion_combustible.json"
 MIN_ENTRE_CARGAS = 30        # minutos entre lecturas
-HORAS_PAUSA_SUMINISTRO = 24  # si YPF en Ruta rechaza el login (para no bloquear la cuenta)
 
 JS_CARGAS = r"""
 const [api, desde, hasta, cb] = arguments;
@@ -1662,11 +1603,9 @@ def unir_cargas(suministro, monitoreo):
 
 
 def capturar_extras(driver, url_vivo):
-    """Lee de YPF en Ruta solo lo necesario:
-       - Consumos: la primera vez todas las páginas; después solo las 2 primeras (cargas nuevas)
-         y se suman al historial guardado sin duplicar.
-       - Tarjetas (patente de cada tarjeta): cada 12 horas."""
-    urls = [u for u in URLS_DATOS if "monitoreoruta" not in u]
+    """Lee los reportes, las alertas, las cargas y la planilla, y los suma al historial guardado."""
+    # YPF en Ruta (Suministro y Tarjetas, everilion.com) ya no se consulta: las cargas salen del Centro de Monitoreo
+    urls = [u for u in URLS_DATOS if "monitoreoruta" not in u and "everilion" not in u]
     sello = datetime.now().strftime("%Y%m%d_%H%M%S")
     reportes = None
     try:
@@ -1699,66 +1638,13 @@ def capturar_extras(driver, url_vivo):
         log(f"  Planilla de salidas: FALLÓ ({str(e).splitlines()[0][:150]})")
         marcar("planilla", False, str(e).splitlines()[0][:150])
     consumos = _leer_json(ARCHIVO_CONSUMOS, [])
-    tarjetas = _leer_json(ARCHIVO_TARJETAS, {"fecha": "", "filas": []})
     extras = {}
     t0 = time.time()
-    # Si YPF en Ruta rechazó el login, se reintenta recién después de un día (para no bloquear la cuenta)
-    est = _leer_json(ARCHIVO_CONSULTAS, {}).get("suministro", {})
-    pausa = (not est.get("ok", True) and "incorrect" in est.get("detalle", "")
-             and (datetime.now() - datetime.fromisoformat(est["intento"])).total_seconds() < HORAS_PAUSA_SUMINISTRO * 3600)
-    login_ruta_fallo = False
     for url in urls:
-        u = url.lower()
-        if "everilion" in u and (pausa or login_ruta_fallo):
-            log(f"  {nombre_vista(url)}: en pausa (YPF rechazó el login hace menos de {HORAS_PAUSA_SUMINISTRO} h)")
-            continue
         try:
-            if "authservices/signin" in u:
-                # solo inicia sesión si hace falta
-                driver.get(url); time.sleep(3)
-                asegurar_sesion(driver, url)
-                continue
-            if "/tarjeta" in u:
-                edad = (datetime.now() - datetime.fromisoformat(tarjetas["fecha"])).total_seconds() / 3600 \
-                    if tarjetas.get("fecha") else 999
-                if edad < HORAS_TARJETAS and tarjetas["filas"]:
-                    marcar("tarjetas", True, f"{len(tarjetas['filas'])} tarjetas · se releen cada {HORAS_TARJETAS} h")
-                    continue
-                nuevas = capturar_vista(driver, url, sello, espera=ESPERA_YPF_SEG, max_paginas=10)
-                filas = [normalizar_tarjeta(r) for r in (max(nuevas.values(), key=len) if nuevas else [])]
-                filas = [r for r in filas if r["Tarjeta"]]
-                if filas:
-                    tarjetas = {"fecha": datetime.now().isoformat(timespec="seconds"), "filas": filas}
-                    ARCHIVO_TARJETAS.write_text(json.dumps(tarjetas, ensure_ascii=False), encoding="utf-8")
-                log(f"  Tarjetas: {len(filas)}")
-                marcar("tarjetas", bool(filas), f"{len(filas)} tarjetas leídas" if filas else "la pantalla abrió pero no trajo tarjetas")
-            elif "/suministro" in u:
-                paginas = 2 if consumos else 40
-                nuevas = capturar_vista(driver, url, sello, espera=ESPERA_YPF_SEG, max_paginas=paginas)
-                filas = [normalizar_consumo(r) for r in (max(nuevas.values(), key=len) if nuevas else [])]
-                filas = [r for r in filas if r["Fecha"] and r["Litros"]]
-                clave = lambda r: f"{r['Fecha']}|{r['Tarjeta']}|{r['Litros']}"
-                vistos = {clave(r) for r in consumos}
-                agregadas = 0
-                for r in filas:
-                    k = clave(r)
-                    if k not in vistos:
-                        consumos.append(r); vistos.add(k); agregadas += 1
-                if agregadas:
-                    ARCHIVO_CONSUMOS.write_text(json.dumps(consumos, ensure_ascii=False), encoding="utf-8")
-                log(f"  Consumos: {agregadas} cargas nuevas · {len(consumos)} en total")
-                marcar("suministro", bool(filas), f"{len(filas)} cargas leídas · {agregadas} nuevas · {len(consumos)} guardadas" if filas else "la pantalla abrió pero no trajo cargas")
-            else:
-                nuevas = capturar_vista(driver, url, sello, espera=ESPERA_YPF_SEG, max_paginas=5)
-                extras.update(nuevas)
+            extras.update(capturar_vista(driver, url, sello, espera=ESPERA_YPF_SEG, max_paginas=5))
         except Exception as e:
             log(f"  {nombre_vista(url)}: FALLÓ ({str(e).splitlines()[0][:120]})")
-            if "incorrect" in str(e):
-                login_ruta_fallo = True
-            if "/suministro" in u:
-                marcar("suministro", False, str(e).splitlines()[0][:150])
-            elif "/tarjeta" in u:
-                marcar("tarjetas", False, str(e).splitlines()[0][:150])
     dist, man = reportes or (_leer_json(ARCHIVO_DISTANCIA, {}), _leer_json(ARCHIVO_MANEJO, {}))
     if dist:
         extras["Reportes · Distancia diaria"] = list(dist.values())
@@ -1768,37 +1654,15 @@ def capturar_extras(driver, url_vivo):
     if al:
         extras["Centro de Monitoreo · Alertas"] = list(al.values())
     extras.update(fuentes_de_cargas(consumos))
-    if tarjetas.get("filas"):
-        extras["YPF en Ruta · Tarjetas"] = tarjetas["filas"]
-    log(f"YPF en Ruta leído en {time.time() - t0:.0f}s")
+    if urls:
+        log(f"Pantallas adicionales leídas en {time.time() - t0:.0f}s")
     entrar_monitoreo(driver, url_vivo)  # vuelve al Centro de Monitoreo
     return extras
-
-
-def secciones_ypf_en_ruta(driver):
-    """Links del menú de YPF en Ruta (/ilionMVC/custom/YPF/...), sin salir/logout."""
-    malos = ("logout", "logoff", "salir", "/account/", "cerrar", ".css", ".js", ".png", ".pdf", "javascript:", "#",
-             "/edit", "/create", "/delete", "descargar", "carga", "asignar", "activar", "nuevo", "baja")
-    urls = []
-    for a in driver.find_elements(By.CSS_SELECTOR, "a[href]"):
-        try:
-            h = a.get_attribute("href") or ""
-        except WebDriverException:
-            continue
-        hl = h.lower()
-        if "/ilionmvc/custom/ypf/" in hl and not any(m in hl for m in malos):
-            h = h.split("#")[0]
-            if h not in urls:
-                urls.append(h)
-    if urls:
-        log(f"  YPF en Ruta: {len(urls)} secciones encontradas en el menú")
-    return urls[:30]
 
 
 def cargar_extras_guardados():
     extras = {}
     c = _leer_json(ARCHIVO_CONSUMOS, [])
-    t = _leer_json(ARCHIVO_TARJETAS, {}).get("filas", [])
     d = _leer_json(ARCHIVO_DISTANCIA, {})
     m = _leer_json(ARCHIVO_MANEJO, {})
     if d:
@@ -1809,8 +1673,6 @@ def cargar_extras_guardados():
     if al:
         extras["Centro de Monitoreo · Alertas"] = list(al.values())
     extras.update(fuentes_de_cargas(c))
-    if t:
-        extras["YPF en Ruta · Tarjetas"] = t
     return extras
 
 
