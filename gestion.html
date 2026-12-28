@@ -131,7 +131,7 @@ header.marca .logo{height:58px;background:#fff;border-radius:12px;padding:4px 10
 
   <h2 class="sec">Vehículos</h2>
   <div class="card">
-    <h3><span class="semcard" data-nec="distancia,manejo,cargas,tarjetas"></span>Tablero por vehículo</h3>
+    <h3><span class="semcard" data-nec="distancia,manejo,cargas"></span>Tablero por vehículo</h3>
     <p class="sub">Hacé clic en una fila para filtrar todo el tablero por ese vehículo · clic en los títulos para ordenar · km/L = km del GPS ÷ litros cargados en el período (más preciso en períodos largos) · <span style="color:var(--warn)">*</span> estimado con el odómetro que carga el chofer · “sin GPS”: vehículo que no está en el Centro de Monitoreo</p>
     <div class="tw"><table id="tVeh"></table></div>
   </div>
@@ -167,6 +167,20 @@ header.marca .logo{height:58px;background:#fff;border-radius:12px;padding:4px 10
     <div class="tw"><table id="tInc"></table></div>
   </div>
 
+  <h2 class="sec">Cargas de combustible</h2>
+  <div class="kpis" id="kCargas" style="margin-bottom:12px"></div>
+  <div class="card">
+    <h3><span class="semcard" data-nec="cargas,planilla"></span>Detalle de cargas · sospechosas y con desvío según YPF</h3>
+    <div class="rapidos" id="caVista" style="margin:6px 0 8px"><button data-v="todas" class="on">Todas</button><button data-v="sosp">Sospechosas</button><button data-v="desvio">Con desvío</button></div>
+    <p class="sub"><b>Sospechosa</b>: YPF detectó que se cargó con el motor encendido o con el camión lejos de la estación · <b>Con desvío</b>: el consumo desde la carga anterior fue muy distinto al esperado; si gastó de menos, casi siempre falta registrar una carga · chofer según la Planilla de Salidas Diarias · clic en una fila para filtrar por vehículo</p>
+    <div class="tw"><table id="tCargas"></table></div>
+  </div>
+  <div class="card" style="margin-top:16px">
+    <h3><span class="semcard" data-nec="cargas"></span>Precio y gasto por estación</h3>
+    <p class="sub">Precio promedio pagado por litro en el período · “vs promedio” compara contra el promedio de todas las estaciones para el mismo combustible y el mismo mes, así un aumento de precios no perjudica a ninguna · rojo = más cara</p>
+    <div class="tw"><table id="tEst"></table></div>
+  </div>
+
   <h2 class="sec">Repartos</h2>
   <div class="card">
     <h3><span class="semcard" data-nec="planilla,distancia,cargas"></span>Consumo y gasto por reparto</h3>
@@ -194,7 +208,7 @@ header.marca .logo{height:58px;background:#fff;border-radius:12px;padding:4px 10
    - Centro de Monitoreo · Recorridos diarios: km, horas de motor, ralentí, excesos (por vehículo y día)
    - YPF en Ruta · Consumos: cargas con litros, $, chofer y tramos de km/L
    ===================================================================== */
-let ALERTAS = [], CONSULTAS = [], REG = [], CARGAS = [], HOY = new Date(), INFO = {}, VEHINFO = {}, VIVO = [], SALHOY = {}, EN_CURSO = false;
+let PROY = [], ALERTAS = [], CONSULTAS = [], REG = [], CARGAS = [], HOY = new Date(), INFO = {}, VEHINFO = {}, VIVO = [], SALHOY = {}, EN_CURSO = false;
 const iso = d => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
 function fechaISO(t) {             // "26/11/2026" o "25/11/2026 13:26:01" -> "2026-11-26"
   const m = String(t || '').match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/);
@@ -215,7 +229,9 @@ function prepararDatos(D) {
   const cons = F['YPF en Ruta · Consumos'] || [];
   CARGAS = cons.map(c => ({fecha: fechaISO(c.Fecha), hora: String(c.Fecha || '').slice(11, 16), patente: String(c.Patente || '').trim().toUpperCase(),
       chofer: String(c.ChoferUnificado || c.Conductor || '').trim() || '(sin chofer)', litros: n(c.Litros), importe: n(c.Importe),
-      kmT: c.KmTramo ? n(c.KmTramo) : 0, litT: c.LitrosTramo ? n(c.LitrosTramo) : 0, gps: c.FuenteOdometro === 'GPS', odo: n(c.OdometroUsado)}))
+      kmT: c.KmTramo ? n(c.KmTramo) : 0, litT: c.LitrosTramo ? n(c.LitrosTramo) : 0, gps: c.FuenteOdometro === 'GPS', odo: n(c.OdometroUsado),
+      estacion: String(c.Estacion || '').trim(), producto: String(c.Producto || '').trim(), clasif: c.Clasificacion || '', incidente: c.Incidente || '',
+      sosp: c.Clasificacion === 'Sospechosa', desvio: c.Desvio || '', desvioPct: c.DesvioPct != null ? n(c.DesvioPct) : NaN, costoDesvio: n(c.CostoDesvio), lat: c.Lat, lon: c.Lon}))
     .filter(c => c.fecha && c.patente);
   // chofer y reparto de cada móvil por día: Planilla de Salidas Diarias (desde que se empezó a leer)
   const SAL = {};
@@ -223,13 +239,14 @@ function prepararDatos(D) {
   VEHINFO = {};
   (F['Planilla · Vehículos'] || []).forEach(x => { VEHINFO[String(x.Patente).toUpperCase()] = x; });
   VIVO = D.vivo || [];
+  PROY = F['Centro de Monitoreo · Proyección'] || [];
   CONSULTAS = D.consultas || [];
   SALHOY = SAL;
   const choferDe = (pat, f) => SAL[f + '|' + pat]?.Chofer || null;
   const repartoDe = (pat, f) => SAL[f + '|' + pat]?.Reparto || null;
   // Días sin planilla: chofer ESTIMADO = el que cargó combustible en ese móvil (última carga de hasta 7 días antes, o la siguiente de hasta 3 días después)
   const cargasPat = {};
-  CARGAS.forEach(c => (cargasPat[c.patente] ||= []).push(c));
+  CARGAS.filter(c => c.chofer !== '(sin chofer)').forEach(c => (cargasPat[c.patente] ||= []).push(c));
   Object.values(cargasPat).forEach(l => l.sort((a, b) => (a.fecha + a.hora).localeCompare(b.fecha + b.hora)));
   const difDias = (a, b) => Math.round((new Date(a) - new Date(b)) / 864e5);
   const choferEstimado = (pat, f) => {
@@ -321,8 +338,8 @@ const mins = h => !isFinite(h) ? '–' : `${fmt(h * 60)} min`;   // horas -> "36
 const sum = (a, f) => a.reduce((s, x) => s + (f ? f(x) : x), 0);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const P = () => ({obj: +$('pObj').value || 4.5, lh: +$('pRal').value || 0, precio: +$('pPrecio').value || INFO.precio || 0});
-let orden = {tAl: {k: 'total', asc: false}, tAlDet: {k: 'ts', asc: false}, tVeh: {k: 'pkm', asc: false}, tCho: null, tInc: {k: 'inc', asc: false}};
-let INC_VISTA = 'patente', AL_VISTA = 'patente';   // ranking: completos, parciales y en evaluación (clic en un título para reordenar)
+let orden = {tAl: {k: 'total', asc: false}, tAlDet: {k: 'ts', asc: false}, tVeh: {k: 'pkm', asc: false}, tCargas: {k: 'ts', asc: false}, tEst: {k: 'importe', asc: false}, tCho: null, tInc: {k: 'inc', asc: false}};
+let INC_VISTA = 'patente', AL_VISTA = 'patente', CA_VISTA = 'todas';   // ranking: completos, parciales y en evaluación (clic en un título para reordenar)
 
 /* ============================== filtros ============================== */
 function llenarFiltros() {
@@ -352,6 +369,7 @@ function aplicarRapido(r) {
 }
 document.querySelectorAll('#rapidos button').forEach(b => b.onclick = () => aplicarRapido(b.dataset.r));
 document.querySelectorAll('#alVista button').forEach(b => b.onclick = () => { AL_VISTA = b.dataset.v; FIL.tAl = {}; document.querySelectorAll('#alVista button').forEach(x => x.classList.toggle('on', x === b)); render(); });
+document.querySelectorAll('#caVista button').forEach(b => b.onclick = () => { CA_VISTA = b.dataset.v; FIL.tCargas = {}; document.querySelectorAll('#caVista button').forEach(x => x.classList.toggle('on', x === b)); render(); });
 document.querySelectorAll('#incVista button').forEach(b => b.onclick = () => { INC_VISTA = b.dataset.v; FIL.tInc = {}; document.querySelectorAll('#incVista button').forEach(x => x.classList.toggle('on', x === b)); render(); });
 ['fDesde','fHasta'].forEach(id => $(id).addEventListener('change', () => { document.querySelectorAll('#rapidos button').forEach(x => x.classList.remove('on')); render(); }));
 ['fVeh','fCho','fRep','pObj','pRal','pPrecio'].forEach(id => $(id).addEventListener('input', render));
@@ -519,7 +537,7 @@ function render() {
   const act = [$('fVeh').value && 'Vehículo: ' + $('fVeh').value, $('fCho').value && 'Chofer: ' + $('fCho').value].filter(Boolean);
   $('activos').textContent = act.length ? 'Filtrando por → ' + act.join(' · ') : '';
   if (!regs.length && !regs.cargas.length) {
-    ['kpis','alertas','tVeh','gKm','gMotor','tAl','tAlDet','tInc','tRep','tCho','gTend'].forEach(id => $(id).innerHTML = '<div class="vacio">Sin datos para estos filtros</div>'); $('premio').innerHTML = '';
+    ['kpis','alertas','tVeh','gKm','gMotor','tAl','tAlDet','tInc','kCargas','tCargas','tEst','tRep','tCho','gTend'].forEach(id => $(id).innerHTML = '<div class="vacio">Sin datos para estos filtros</div>'); $('premio').innerHTML = '';
     return;
   }
   const T = totales(regs), A = totales(ant), F = totales(flota);
@@ -690,6 +708,9 @@ function render() {
             else if (INC_VISTA === 'chofer') { $('fCho').value = $('fCho').value === o.k ? '' : o.k; render(); }
             else { $('fDesde').value = $('fHasta').value = o.k; document.querySelectorAll('#rapidos button').forEach(x => x.classList.remove('on')); render(); } });
 
+  /* ---- cargas de combustible ---- */
+  renderCargas(regs.cargas, ant.cargas, plata);
+
   /* ---- repartos ---- */
   const R = agrupar(regs, 'reparto').filter(o => o.k && o.k !== 'null');
   R.forEach(o => { o.ralCosto = o.hr * p.lh * p.precio; o.moviles = Object.keys(o.otros); });
@@ -745,6 +766,60 @@ function render() {
       + (top.ahorroL > 0.5 ? ` · ahorró ${fmt(top.ahorroL)} L (${plata(top.ahorro$)})` : '');
 
   tendencia(regs, desde, hasta, p.obj);
+}
+
+/* Cargas: clasificación y desvíos de YPF, precio por estación y proyección de gasto */
+function renderCargas(ca, caAnt, plata) {
+  const fdC = s => s ? s.split('-').reverse().join('/') : '';
+  const sosp = ca.filter(c => c.sosp), desv = ca.filter(c => c.desvio), costo = sum(ca, c => c.costoDesvio), costoA = sum(caAnt, c => c.costoDesvio);
+  const vF = $('fVeh').value, hoy = iso(new Date());
+  // proyección de YPF: semanas (de lunes a domingo) que todavía no terminaron
+  const sem = [...new Set(PROY.map(x => x.Semana))].sort().filter(s => { const d = new Date(s + 'T00:00'); d.setDate(d.getDate() + 6); return iso(d) >= hoy; }).slice(0, 4);
+  const pr = PROY.filter(x => sem.includes(x.Semana) && (!vF || x.Patente === vF)), nPr = new Set(pr.map(x => x.Patente)).size;
+  $('kCargas').innerHTML = [
+    ['Cargas', fmt(ca.length), delta(ca.length, caAnt.length, false) + `<div class="delta eq">${fmt(sum(ca, c => c.litros))} litros</div>`],
+    ['Sospechosas', `<span style="${sosp.length ? 'color:var(--bad)' : ''}">${fmt(sosp.length)}</span>`, `<div class="delta eq">${sosp.length ? plata(sum(sosp, c => c.importe)) + ' cargados' : 'ninguna en el período'}</div>`],
+    ['Con desvío de rendimiento', `<span style="${desv.length ? 'color:var(--warn)' : ''}">${fmt(desv.length)}</span>`, `<div class="delta eq">${new Set(desv.map(c => c.patente)).size} vehículos</div>`],
+    ['Costo por desvíos', costo ? plata(costo) : '$ 0', (costoA ? delta(costo, costoA, false) : '') + '<div class="delta eq">combustible gastado de más según YPF</div>'],
+    ['Proyección próximas 4 semanas', pr.length ? plata(sum(pr, x => n(x.Importe))) : '–', pr.length ? `<div class="delta eq">≈ ${fmt(sum(pr, x => n(x.Litros)))} litros · YPF la calcula para ${nPr} vehículo${nPr > 1 ? 's' : ''}</div>` : '<div class="delta eq">YPF no la calcula para esta selección</div>'],
+  ].map(([t, v, d]) => `<div class="kpi"><div class="t">${t}</div><div class="v">${v}</div>${d}</div>`).join('');
+  const filas = ca.filter(c => CA_VISTA === 'sosp' ? c.sosp : CA_VISTA === 'desvio' ? c.desvio : true)
+    .map(c => ({...c, ts: c.fecha + ' ' + c.hora, precio: c.litros ? c.importe / c.litros : NaN}));
+  const clas = c => c.sosp ? `<span class="chip bad">${esc(c.incidente || 'Sospechosa')}</span>` : c.clasif ? '<span class="chip ok">Correcta</span>' : '–';
+  const desvTxt = c => !c.desvio ? (c.clasif ? 'Sin desvío' : '–')
+    : `<span class="chip ${c.desvioPct > 0 ? 'bad' : 'warn'}">${isFinite(c.desvioPct) ? `gastó ${fmt(Math.abs(c.desvioPct))}% ${c.desvioPct > 0 ? 'de más' : 'de menos'}` : esc(c.desvio)}</span>`;
+  if (filas.length) tabla('tCargas', [
+    {k:'ts', t:'Fecha y hora', l:1, ft:(v, o) => fdC(o.fecha), f:(v, o) => `${fdC(o.fecha)} ${o.hora}`},
+    {k:'patente', t:'Vehículo', l:1, f:v => `<b>${esc(v)}</b>`},
+    {k:'chofer', t:'Chofer', l:1, f:v => esc(v || '–')},
+    {k:'litros', t:'Litros', f:v => fmt(v, 1)}, {k:'precio', t:'$ por litro', f:v => isFinite(v) ? '$ ' + fmt(v) : '–'},
+    {k:'importe', t:'Monto', f:v => '$ ' + fmt(v)},
+    {k:'estacion', t:'Estación', l:1, f:v => esc(v || '–')},
+    {k:'clasif', t:'Clasificación', l:1, ft:(v, o) => sinHtml(clas(o)), f:(v, o) => clas(o)},
+    {k:'desvio', t:'Desvío', l:1, ft:(v, o) => !o.desvio ? sinHtml(desvTxt(o)) : o.desvioPct > 0 ? 'Gastó de más' : 'Gastó de menos', f:(v, o) => desvTxt(o)},
+    {k:'costoDesvio', t:'Costo del desvío', f:v => v ? '$ ' + fmt(v) : '–'},
+    {k:'lat', t:'Mapa', f:(v, o) => o.lat && o.lon ? `<a href="https://www.google.com/maps?q=${+o.lat},${+o.lon}" target="_blank" rel="noopener" onclick="event.stopPropagation()">Ver 📍</a>` : ''},
+  ], filas, o => o.patente === vF, o => { $('fVeh').value = vF === o.patente ? '' : o.patente; render(); });
+  else { $('tCargas').innerHTML = `<tr><td class="vacio">${CA_VISTA === 'sosp' ? 'Sin cargas sospechosas' : CA_VISTA === 'desvio' ? 'Sin cargas con desvío' : 'Sin cargas'} en este período</td></tr>`; if ($('tCargas_cuenta')) $('tCargas_cuenta').innerHTML = ''; }
+  // precio de referencia: promedio de toda la flota para el mismo combustible y el mismo mes
+  const ref = {}, clave = c => c.producto + '|' + c.fecha.slice(0, 7);
+  CARGAS.filter(c => c.litros && c.producto).forEach(c => { const o = ref[clave(c)] ||= {l: 0, i: 0}; o.l += c.litros; o.i += c.importe; });
+  const est = {};
+  ca.filter(c => c.estacion && c.litros).forEach(c => { const o = est[c.estacion] ||= {k: c.estacion, n: 0, litros: 0, importe: 0, iRef: 0, iCmp: 0, sosp: 0, ult: ''};
+    o.n++; o.litros += c.litros; o.importe += c.importe; if (c.sosp) o.sosp++; if (c.fecha > o.ult) o.ult = c.fecha;
+    const r = ref[clave(c)]; if (r) { o.iCmp += c.importe; o.iRef += c.litros * r.i / r.l; } });
+  const E = Object.values(est).map(o => ({...o, precio: o.importe / o.litros, vs: o.iRef ? (o.iCmp / o.iRef - 1) * 100 : NaN, dif: o.iRef ? o.iCmp - o.iRef : NaN}));
+  const rojo = v => v > 0.5 ? 'var(--bad)' : v < -0.5 ? 'var(--ok)' : 'var(--muted)';
+  if (E.length) tabla('tEst', [
+    {k:'k', t:'Estación', l:1, f:v => `<b>${esc(v)}</b>`},
+    {k:'n', t:'Cargas', f:v => fmt(v)}, {k:'litros', t:'Litros', f:v => fmt(v)}, {k:'importe', t:'Gasto', f:v => plata(v)},
+    {k:'precio', t:'$ por litro', f:v => '$ ' + fmt(v)},
+    {k:'vs', t:'vs promedio', f:v => isFinite(v) ? `<span style="color:${rojo(v)}">${v > 0 ? '+' : ''}${fmt(v, 1)}%</span>` : '–'},
+    {k:'dif', t:'Pagado de más / de menos', f:(v, o) => !isFinite(v) ? '–' : `<span style="color:${rojo(o.vs)}">${v > 0 ? '+' : '−'}$ ${fmt(Math.abs(v))}</span>`},
+    {k:'sosp', t:'Sospechosas', f:v => v ? `<span class="chip bad">${v}</span>` : '0'},
+    {k:'ult', t:'Última carga', ft:v => fdC(v), f:v => fdC(v)},
+  ], E, () => false, o => { CA_VISTA = 'todas'; document.querySelectorAll('#caVista button').forEach(x => x.classList.toggle('on', x.dataset.v === 'todas')); FIL.tCargas = {estacion: o.k}; render(); });
+  else { $('tEst').innerHTML = '<tr><td class="vacio">Sin cargas en este período</td></tr>'; if ($('tEst_cuenta')) $('tEst_cuenta').innerHTML = ''; }
 }
 
 /* Filtros por columna en cada cuadro (como en Excel): un desplegable debajo de cada título.

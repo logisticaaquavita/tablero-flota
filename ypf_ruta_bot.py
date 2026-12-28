@@ -917,7 +917,8 @@ CONSULTAS = [  # clave, nombre que ve el usuario, cada cuántas horas como máxi
     ("manejo", "Centro de Monitoreo · Perfil de conducción (excesos, frenadas, aceleraciones, giros)", 2),
     ("alertas", "Centro de Monitoreo · Alertas del Monitor (baches, excesos, frenadas y demás eventos)", 2),
     ("planilla", "Planilla de Salidas Diarias (chofer y reparto de cada móvil)", 24),
-    ("cargas", "YPF en Ruta · Suministro (cargas de combustible: litros y $)", 2),
+    ("cargas", "Centro de Monitoreo · Cargas (litros, $, estación, sospechosas y desvíos)", 2),
+    ("suministro", "YPF en Ruta · Suministro (respaldo: cargas de vehículos sin GPS)", 26),
     ("tarjetas", "YPF en Ruta · Tarjetas (patente de cada tarjeta)", 26),
 ]
 
@@ -1524,6 +1525,142 @@ def actualizar_planilla():
     return salidas, flota
 
 
+# ------------------------------------------------- Cargas (Centro de Monitoreo nuevo)
+# nuevo.monitoreoruta.com -> Analítica -> Proyección Consumo Combustible. La pantalla pide todo a una API
+# con el token de la sesión: cada carga con litros, precio, estación, clasificación y desvío de rendimiento.
+URL_MONITOREO_NUEVO = "https://nuevo.monitoreoruta.com/Home/Analytics"
+URL_LOGIN_NUEVO = "https://nuevo.monitoreoruta.com/Auth/Login?returnUrl=%2FHome%2FAnalytics"
+API_CARGAS = "https://api.trackiot.io/analytics/api/dashboards/pipeline-8ecd4e6dd743/data"
+ARCHIVO_CARGAS = DIR_CAPTURA / "cargas_monitoreo.json"
+ARCHIVO_PROYECCION = DIR_CAPTURA / "proyeccion_combustible.json"
+MIN_ENTRE_CARGAS = 30        # minutos entre lecturas
+HORAS_PAUSA_SUMINISTRO = 24  # si YPF en Ruta rechaza el login (para no bloquear la cuenta)
+
+JS_CARGAS = r"""
+const [api, desde, hasta, cb] = arguments;
+(async () => {
+  try {
+    const t = await fetch('/Auth/Token', {credentials: 'include'});
+    if (!t.ok) return cb({error: 'token HTTP ' + t.status});
+    const token = (await t.json()).accessToken;
+    if (!token) return cb({error: 'el portal no entregó el token'});
+    const q = new URLSearchParams({desde, hasta, timezone: 'America/Argentina/Buenos_Aires', comparativo: 'true', granularidad: 'week'});
+    const r = await fetch(api + '?' + q, {headers: {Authorization: 'Bearer ' + token}});
+    if (!r.ok) return cb({error: 'cargas HTTP ' + r.status});
+    const d = await r.json();
+    if (!d.tabla_cargas || d.tabla_cargas.error || !Array.isArray(d.tabla_cargas.data)) return cb({error: 'la respuesta no trajo la tabla de cargas'});
+    cb({cargas: d.tabla_cargas.data, proyeccion: (d.forecast_por_vehiculo || {}).data || []});
+  } catch (e) { cb({error: String(e)}); }
+})();
+"""
+
+
+def normalizar_carga(r):
+    """Una carga del Centro de Monitoreo, con los mismos campos que las de Suministro. La hora viene en UTC."""
+    from datetime import timezone
+    f = datetime.fromisoformat(str(r["transactionDate"]).replace("Z", "+00:00"))
+    if f.tzinfo is None:
+        f = f.replace(tzinfo=timezone.utc)
+    f = f.astimezone()
+    conductor = str(r.get("driverName") or "").strip()
+    pct = r.get("desvio_rendimiento_pct")
+    con_desvio = r.get("desvio_rendimiento") == "Con desvío"
+    monto = float(r.get("monto_ars") or 0)
+    return {
+        "Fecha": f"{f:%d/%m/%Y %H:%M:%S}", "Patente": str(r.get("plate") or "").strip().upper(),
+        "Conductor": "" if conductor.lower() in ("none", "null", "-") else conductor,
+        "Litros": round(float(r.get("litersFuelLoad") or 0), 3), "Importe": round(monto, 2),
+        "PrecioLitro": r.get("unitPrice"), "Estacion": str(r.get("stationName") or "").strip(),
+        "Producto": str(r.get("productDescription") or "").strip(),
+        "Clasificacion": r.get("nivel_alerta") or "", "Incidente": r.get("tipo_incidente") or "",
+        "Desvio": (r.get("nivel_desvio_rendimiento") or "Con desvío") if con_desvio else "",
+        "DesvioPct": pct,
+        # combustible consumido de más, igual que lo calcula YPF (solo si gastó más de lo esperado)
+        "CostoDesvio": round(monto * (1 - 1 / (1 + pct / 100)), 0) if con_desvio and pct and pct > 0 else 0,
+        "KmYPF": r.get("km_delta"), "Lat": r.get("transactionLat"), "Lon": r.get("trnsactionLon"),
+        "Fuente": "Centro de Monitoreo",
+    }
+
+
+def fuentes_de_cargas(consumos):
+    """Cargas (Suministro + Centro de Monitoreo) y proyección, como las lee el tablero."""
+    out = {}
+    cargas = unir_cargas(consumos, list(_leer_json(ARCHIVO_CARGAS, {}).values()))
+    if cargas:
+        out["YPF en Ruta · Consumos"] = cargas
+    proy = _leer_json(ARCHIVO_PROYECCION, [])
+    if proy:
+        out["Centro de Monitoreo · Proyección"] = proy
+    return out
+
+
+def leer_cargas_monitoreo(driver):
+    """Lee las cargas y la proyección de combustible, y las suma al historial guardado."""
+    from datetime import date, timedelta
+    est = _leer_json(ARCHIVO_CONSULTAS, {}).get("cargas", {})
+    hist = _leer_json(ARCHIVO_CARGAS, {})
+    if hist and est.get("ok") and est.get("ultimo_ok") and \
+            (datetime.now() - datetime.fromisoformat(est["ultimo_ok"])).total_seconds() < MIN_ENTRE_CARGAS * 60:
+        return
+    driver.get(URL_LOGIN_NUEVO)       # si ya hay sesión de YPF pasa de largo; si no, lleva al login
+    time.sleep(6)
+    asegurar_sesion(driver, URL_MONITOREO_NUEVO)
+    if "nuevo.monitoreoruta.com/home" not in driver.current_url.lower():
+        driver.get(URL_MONITOREO_NUEVO)
+        time.sleep(4)
+    if "nuevo.monitoreoruta.com/home" not in driver.current_url.lower():
+        raise RuntimeError(f"no se pudo entrar a la Analítica nueva ({re.sub(r'[?#].*', '', driver.current_url)})")
+    hoy = date.today()
+    desde = hoy - timedelta(days=60 if hist else 180)
+    driver.set_script_timeout(120)
+    r = driver.execute_async_script(JS_CARGAS, API_CARGAS, desde.isoformat(), hoy.isoformat())
+    if not r or r.get("error"):
+        raise RuntimeError(r.get("error") if r else "sin respuesta")
+    antes = len(hist)
+    for fila in r["cargas"]:
+        c = normalizar_carga(fila)
+        if c["Patente"] and c["Litros"]:
+            hist[f"{fila['transactionDate']}|{c['Patente']}|{c['Litros']}"] = c   # se pisa: YPF puede reclasificarla
+    ARCHIVO_CARGAS.write_text(json.dumps(hist, ensure_ascii=False), encoding="utf-8")
+    if r["proyeccion"]:
+        ARCHIVO_PROYECCION.write_text(json.dumps([
+            {"Patente": str(x.get("plate") or "").upper(), "Semana": str(x.get("semana") or "")[:10],
+             "Litros": x.get("litros_forecast"), "Importe": x.get("gasto_forecast")} for x in r["proyeccion"]], ensure_ascii=False), encoding="utf-8")
+    ultima = max((_fecha_carga(c["Fecha"]) for c in hist.values()), default=None)
+    log(f"  Cargas del Centro de Monitoreo: {len(r['cargas'])} leídas · {len(hist) - antes} nuevas · {len(hist)} guardadas")
+    marcar("cargas", bool(hist), f"{len(hist)} cargas guardadas · {len(hist) - antes} nuevas · última carga: {ultima:%d/%m/%Y %H:%M}"
+           if ultima else "la consulta anduvo pero no trajo cargas")
+
+
+def unir_cargas(suministro, monitoreo):
+    """Junta las cargas de Suministro y del Centro de Monitoreo sin contar dos veces la misma.
+    Es la misma carga si coinciden los litros y la patente (hasta 4 h de diferencia), o los litros y la
+    hora casi exacta (hasta 10 min) aunque la patente de la tarjeta sea otra."""
+    salida = [dict(c) for c in suministro]
+    por_litros = {}
+    for c in salida:
+        por_litros.setdefault(round((c.get("Litros") or 0) * 10), []).append((_fecha_carga(c.get("Fecha")), c))
+    usadas = set()
+    for m in sorted(monitoreo, key=lambda c: _fecha_carga(c["Fecha"])):
+        f, base, mejor = _fecha_carga(m["Fecha"]), round(m["Litros"] * 10), None
+        for k in (base - 1, base, base + 1):
+            for fs, c in por_litros.get(k, []):
+                if fs is None or id(c) in usadas or abs((c.get("Litros") or 0) - m["Litros"]) > 0.02:
+                    continue
+                dt = abs((fs - f).total_seconds())
+                if dt <= (4 * 3600 if c.get("Patente") == m["Patente"] else 600) and (mejor is None or dt < mejor[0]):
+                    mejor = (dt, c)
+        if mejor:
+            c = mejor[1]
+            usadas.add(id(c))
+            for k, v in m.items():
+                if k not in ("Fecha", "Patente", "Litros", "Importe", "Fuente") and not (k in ("Conductor", "Estacion", "Producto") and c.get(k)):
+                    c[k] = v
+        else:
+            salida.append(dict(m))
+    return salida
+
+
 def capturar_extras(driver, url_vivo):
     """Lee de YPF en Ruta solo lo necesario:
        - Consumos: la primera vez todas las páginas; después solo las 2 primeras (cargas nuevas)
@@ -1547,6 +1684,11 @@ def capturar_extras(driver, url_vivo):
         log(f"  Alertas del Monitor: FALLÓ ({str(e).splitlines()[0][:150]})")
         marcar("alertas", False, str(e).splitlines()[0][:150])
     try:
+        leer_cargas_monitoreo(driver)
+    except Exception as e:
+        log(f"  Cargas del Centro de Monitoreo: FALLÓ ({str(e).splitlines()[0][:150]})")
+        marcar("cargas", False, str(e).splitlines()[0][:150])
+    try:
         salidas, _ = actualizar_planilla()
         from datetime import date
         ult = max(salidas) if salidas else None
@@ -1560,15 +1702,15 @@ def capturar_extras(driver, url_vivo):
     tarjetas = _leer_json(ARCHIVO_TARJETAS, {"fecha": "", "filas": []})
     extras = {}
     t0 = time.time()
-    # Si YPF en Ruta rechazó el login, se reintenta recién después de 1 hora (para no bloquear la cuenta)
-    est = _leer_json(ARCHIVO_CONSULTAS, {}).get("cargas", {})
+    # Si YPF en Ruta rechazó el login, se reintenta recién después de un día (para no bloquear la cuenta)
+    est = _leer_json(ARCHIVO_CONSULTAS, {}).get("suministro", {})
     pausa = (not est.get("ok", True) and "incorrect" in est.get("detalle", "")
-             and (datetime.now() - datetime.fromisoformat(est["intento"])).total_seconds() < 3600)
+             and (datetime.now() - datetime.fromisoformat(est["intento"])).total_seconds() < HORAS_PAUSA_SUMINISTRO * 3600)
     login_ruta_fallo = False
     for url in urls:
         u = url.lower()
         if "everilion" in u and (pausa or login_ruta_fallo):
-            log(f"  {nombre_vista(url)}: en pausa (YPF rechazó el login hace menos de 1 hora)")
+            log(f"  {nombre_vista(url)}: en pausa (YPF rechazó el login hace menos de {HORAS_PAUSA_SUMINISTRO} h)")
             continue
         try:
             if "authservices/signin" in u:
@@ -1605,7 +1747,7 @@ def capturar_extras(driver, url_vivo):
                 if agregadas:
                     ARCHIVO_CONSUMOS.write_text(json.dumps(consumos, ensure_ascii=False), encoding="utf-8")
                 log(f"  Consumos: {agregadas} cargas nuevas · {len(consumos)} en total")
-                marcar("cargas", bool(filas), f"{len(filas)} cargas leídas · {agregadas} nuevas · {len(consumos)} guardadas" if filas else "la pantalla abrió pero no trajo cargas")
+                marcar("suministro", bool(filas), f"{len(filas)} cargas leídas · {agregadas} nuevas · {len(consumos)} guardadas" if filas else "la pantalla abrió pero no trajo cargas")
             else:
                 nuevas = capturar_vista(driver, url, sello, espera=ESPERA_YPF_SEG, max_paginas=5)
                 extras.update(nuevas)
@@ -1614,7 +1756,7 @@ def capturar_extras(driver, url_vivo):
             if "incorrect" in str(e):
                 login_ruta_fallo = True
             if "/suministro" in u:
-                marcar("cargas", False, str(e).splitlines()[0][:150])
+                marcar("suministro", False, str(e).splitlines()[0][:150])
             elif "/tarjeta" in u:
                 marcar("tarjetas", False, str(e).splitlines()[0][:150])
     dist, man = reportes or (_leer_json(ARCHIVO_DISTANCIA, {}), _leer_json(ARCHIVO_MANEJO, {}))
@@ -1625,8 +1767,7 @@ def capturar_extras(driver, url_vivo):
     al = _leer_json(ARCHIVO_ALERTAS, {})
     if al:
         extras["Centro de Monitoreo · Alertas"] = list(al.values())
-    if consumos:
-        extras["YPF en Ruta · Consumos"] = consumos
+    extras.update(fuentes_de_cargas(consumos))
     if tarjetas.get("filas"):
         extras["YPF en Ruta · Tarjetas"] = tarjetas["filas"]
     log(f"YPF en Ruta leído en {time.time() - t0:.0f}s")
@@ -1667,8 +1808,7 @@ def cargar_extras_guardados():
     al = _leer_json(ARCHIVO_ALERTAS, {})
     if al:
         extras["Centro de Monitoreo · Alertas"] = list(al.values())
-    if c:
-        extras["YPF en Ruta · Consumos"] = c
+    extras.update(fuentes_de_cargas(c))
     if t:
         extras["YPF en Ruta · Tarjetas"] = t
     return extras

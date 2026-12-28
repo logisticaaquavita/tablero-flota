@@ -9,6 +9,12 @@ y publica el tablero de gestión de flota.
 - **Todo dato de la flota se publica encriptado** (`datos.enc`, `estado.enc`): sin la clave del
   tablero no se puede ver nada. Las claves de YPF están solo en los secretos de GitHub.
 
+## Cargas de combustible
+- Salen de `nuevo.monitoreoruta.com` → Analítica → Proyección Consumo Combustible, con el mismo usuario
+  del Centro de Monitoreo. Se leen cada 30 minutos (`leer_cargas_monitoreo`).
+- Esa pantalla solo trae los vehículos con GPS, desde que lo tienen. Las cargas de Suministro (YPF en Ruta)
+  se conservan y se juntan sin duplicar (`unir_cargas`). Si Suministro rechaza el login, se prueba una vez por día.
+
 ## Secretos (Settings → Secrets and variables → Actions)
 | Nombre | Qué es |
 |---|---|
