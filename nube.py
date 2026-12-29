@@ -37,7 +37,7 @@ from dotenv import load_dotenv
 BASE = Path(__file__).resolve().parent
 PUBLICADO = BASE / "publicado"           # contenido de la rama gh-pages (la página)
 ITERACIONES = 200_000
-PAGINAS = ["index.html", "gestion.html", "dashboard.html", "nube.js"]
+PAGINAS = ["index.html", "gestion.html", "gestion-anterior.html", "dashboard.html", "nube.js"]
 LINEAS_LOG = 400
 
 
