@@ -41,7 +41,7 @@ PAGINAS = ["index.html", "gestion.html", "gestion-anterior.html", "dashboard.htm
            "indicadores.html", "indicadores-sw.js", "indicadores.webmanifest", "indicadores-panel.enc",
            "indicadores-180.png", "indicadores-512.png"]
 # Archivo de Drive, ya encriptado, que alimenta indicadores.html. Vacío = todavía no hay.
-INDICADORES_ID = ""
+INDICADORES_ID = "1a6rHBIp0_upHETj6KsPiHCVrf1MbK2qt"
 LINEAS_LOG = 400
 
 
