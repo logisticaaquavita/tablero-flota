@@ -250,6 +250,29 @@ def recuperar_estado(clave_estado):
 _ULTIMO_DATOS = {"bytes": None}
 
 
+# Clave PÚBLICA de la Sala de mando: con ella se puede encriptar para la Sala, pero no abrir. La privada no está acá.
+SALA_PUBLICA = int(
+    "b17ccff667562e687e8b3bd1e94855839d91b4da652187c1149c8adf572d44d4dc7393db1a3c7bd0adc3ea05f6aacae79c789f9ac9bcba2dfe4e1dfe05a874eb5ec23e23f40d1906b1998d70eb5706f6f490ec438c7c859a6939eceb8ddfd06fffa87f8e3acfb31c03566c25b39f8374b0f81bc2ca670317d7d789ec976f0d22"
+    "841f6dda5f76e8a7004ec97217830399f7dba1f18896b51b2fd78560fa3f603eec028bb8124fe2c5ba345f724a92295b10d7064af71196cb9fe43403e83e7f15004048cf6dda739c3cd0f5d65156e08f448a9e9fc0e0acb6cc38450ad06d0cde04d2ea1e8534315db7209b0a99100e614ee3e870f6934df189410bdd5d3d1da1", 16)
+CAMPOS_SALA = ("Fecha", "Patente", "KmRecorridos", "MotorEncendido_h", "Ralenti_horas", "Viajes", "PuntajeGPS")
+FUENTES_SALA = ("Reportes · Distancia diaria", "Centro de Monitoreo · Recorridos diarios")
+
+
+def flota_para_sala(datos_js: bytes) -> bytes:
+    """Recorridos por día para la Sala de mando, encriptados con su clave pública (RSA-KEM + AES-256-GCM)."""
+    import hashlib
+    texto = datos_js.decode("utf-8").strip()
+    bot = json.loads(texto[texto.index("=") + 1:].rstrip(";"))
+    fuentes = bot.get("fuentes") or {}
+    plano = json.dumps({"actualizado": bot.get("actualizado"), "fuentes": {
+        f: [{c: r.get(c) for c in CAMPOS_SALA} for r in fuentes.get(f) or []] for f in FUENTES_SALA}}, ensure_ascii=False)
+    r = int.from_bytes(os.urandom(272), "big") % SALA_PUBLICA
+    iv = os.urandom(12)
+    ct = AESGCM(hashlib.sha256(r.to_bytes(256, "big")).digest()).encrypt(iv, plano.encode("utf-8"), None)
+    b = lambda x: base64.b64encode(x).decode()
+    return json.dumps({"v": 1, "k": pow(r, 65537, SALA_PUBLICA).to_bytes(256, "big").hex(), "iv": b(iv), "ct": b(ct)}).encode()
+
+
 def traer_indicadores():
     """Copia a publicado/ los datos de la app de indicadores. Vienen encriptados y este bot no tiene la clave.
     Si algo falla queda la copia anterior: nunca frena la publicación de la flota."""
@@ -280,6 +303,10 @@ def preparar_publicacion(clave_estado, clave_web):
             _ULTIMO_DATOS["bytes"] = d
         if _ULTIMO_DATOS["bytes"]:
             (PUBLICADO / "datos.enc").write_bytes(encriptar(_ULTIMO_DATOS["bytes"], clave_web))
+            try:
+                (PUBLICADO / "flota-sala.enc").write_bytes(flota_para_sala(_ULTIMO_DATOS["bytes"]))
+            except Exception as e:      # nunca frena la publicación del tablero
+                print(f"[{_hora()}] Flota para la Sala: queda la copia anterior ({type(e).__name__}: {e})", flush=True)
             ok = True
     for p in PAGINAS:
         shutil.copy(BASE / p, PUBLICADO / p)
