@@ -22,6 +22,11 @@ y publica el tablero de gestión de flota.
 | `WEB_CLAVE` | Clave para abrir el tablero (mínimo 10 caracteres). |
 | `CLAVE_ESTADO` | Clave interna para guardar el historial encriptado. No cambiarla: se pierde el historial. |
 
+## App de indicadores (`indicadores.html`)
+- Página aparte que se instala en el celular y abre sin internet con la última copia guardada.
+- `indicadores.enc` llega ya encriptado desde Drive (`INDICADORES_ID` en `nube.py`); el bot solo lo copia y no tiene la clave.
+- `indicadores-panel.enc` es la pantalla, también encriptada: no se edita a mano.
+
 ## Hacer un cambio
 1. Editar los archivos en esta carpeta.
 2. En GitHub Desktop: escribir un resumen → **Commit to main** → **Push origin**.

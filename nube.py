@@ -37,7 +37,11 @@ from dotenv import load_dotenv
 BASE = Path(__file__).resolve().parent
 PUBLICADO = BASE / "publicado"           # contenido de la rama gh-pages (la página)
 ITERACIONES = 200_000
-PAGINAS = ["index.html", "gestion.html", "gestion-anterior.html", "dashboard.html", "nube.js"]
+PAGINAS = ["index.html", "gestion.html", "gestion-anterior.html", "dashboard.html", "nube.js",
+           "indicadores.html", "indicadores-sw.js", "indicadores.webmanifest", "indicadores-panel.enc",
+           "indicadores-180.png", "indicadores-512.png"]
+# Archivo de Drive, ya encriptado, que alimenta indicadores.html. Vacío = todavía no hay.
+INDICADORES_ID = ""
 LINEAS_LOG = 400
 
 
@@ -246,6 +250,25 @@ def recuperar_estado(clave_estado):
 _ULTIMO_DATOS = {"bytes": None}
 
 
+def traer_indicadores():
+    """Copia a publicado/ los datos de la app de indicadores. Vienen encriptados y este bot no tiene la clave.
+    Si algo falla queda la copia anterior: nunca frena la publicación de la flota."""
+    if not INDICADORES_ID:
+        return
+    import json
+    import urllib.request
+    try:
+        url = f"https://drive.google.com/uc?export=download&id={INDICADORES_ID}"
+        with urllib.request.urlopen(url, timeout=20) as r:
+            crudo = r.read(5_000_000)
+        sobre = json.loads(crudo)
+        if set(sobre) != {"v", "iter", "sal", "iv", "ct"}:   # solo se publica un archivo encriptado
+            raise ValueError("formato inesperado")
+        (PUBLICADO / "indicadores.enc").write_bytes(crudo)
+    except Exception as e:
+        print(f"[{_hora()}] Indicadores: queda la copia anterior ({type(e).__name__}: {e})", flush=True)
+
+
 def preparar_publicacion(clave_estado, clave_web):
     """Deja en publicado/ el estado y los datos encriptados y las páginas. Devuelve False si no hay datos válidos."""
     (PUBLICADO / "estado.enc").write_bytes(encriptar(empaquetar(BASE), clave_estado))
@@ -260,6 +283,7 @@ def preparar_publicacion(clave_estado, clave_web):
             ok = True
     for p in PAGINAS:
         shutil.copy(BASE / p, PUBLICADO / p)
+    traer_indicadores()
     (PUBLICADO / ".nojekyll").write_text("")
     for viejo in ("datos.js", "config.env"):  # nunca publicar sin encriptar
         (PUBLICADO / viejo).unlink(missing_ok=True)
