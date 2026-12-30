@@ -221,7 +221,7 @@ def corrida():
     for p in PAGINAS:
         shutil.copy(BASE / p, PUBLICADO / p)
     (PUBLICADO / ".nojekyll").write_text("")
-    for viejo in ("datos.js", "config.env"):  # nunca publicar sin encriptar
+    for viejo in ("datos.js", "config.env", "comparacion.enc"):  # nunca publicar sin encriptar
         (PUBLICADO / viejo).unlink(missing_ok=True)
 
 
@@ -273,44 +273,6 @@ def flota_para_sala(datos_js: bytes) -> bytes:
     return json.dumps({"v": 1, "k": pow(r, 65537, SALA_PUBLICA).to_bytes(256, "big").hex(), "iv": b(iv), "ct": b(ct)}).encode()
 
 
-# Comparación de combustible entre meses (temporal). Se encripta con una clave PÚBLICA: con ella no se puede abrir.
-COMPARACION_PUBLICA = b"""-----BEGIN PUBLIC KEY-----
-MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAqlduSBRLhjKQf0+HdMHc
-HZ9+0WUQyRSyVmzsnJs5mspkFuoIZyoiRwSxK7pW5tK1QFj0+MitbfdeX1LtG0pD
-Mjlqu6nh7xi6qZzRyTq8z2AVn6eCs8Wrk42iZDrM2jZVmAsjbXEYXSKgQP9P9/7h
-DKpi/zD/LVAOG0t7C9xfV8lAwQTM6ZOu+0tKw25qO5+MaYrM4BVoPo6PahmkPP6u
-br0PNLwEbrkzWumqfghD/fU2YRtWbFDqICAfaAc2nK/PvZ96fsM4CPuEScvQVG4Q
-fLJL7SQzRxsHMXUXbUdRGV7rYRiiv/LLFkQ66RvtFDLdT0zEtOym+2PrbRrlsJYE
-AJsS7USV5uuqWiasz8fzi5As+sAnVYASDJzPUKPzMc/DlkfkfHaoUJH9GxI2vhot
-nV5rwXCFN/HpZZrv65kj3HW9t8scdaG3SUhimuLlWNb6icJtD/j9zAKjxVSHSAEw
-3Tl9TW/2cqer1ko7lj6IrXK1sePSVXnX10mq+qaAakkzAgMBAAE=
------END PUBLIC KEY-----"""
-CAMPOS_COMPARACION = {
-    "YPF en Ruta · Consumos": ("Fecha", "Patente", "Litros", "Importe", "Producto", "Conductor", "ChoferUnificado", "Fuente", "Clasificacion", "Incidente"),
-    "Reportes · Distancia diaria": ("Fecha", "Patente", "KmRecorridos", "MotorEncendido_h", "Ralenti_horas"),
-    "Reportes · Manejo diario": ("Fecha", "Patente", "ExcesosVelocidad", "FrenadasBruscas", "AceleracionesBruscas", "Puntaje"),
-    "Planilla · Salidas diarias": ("Fecha", "Patente", "Chofer"),
-}
-
-
-def comparacion_encriptada(datos_js: bytes) -> bytes:
-    """Cargas y recorridos de noviembre y diciembre de 2026, encriptados (RSA-OAEP + AES-256-GCM)."""
-    from cryptography.hazmat.primitives.asymmetric import padding
-    from cryptography.hazmat.primitives.serialization import load_pem_public_key
-    texto = datos_js.decode("utf-8").strip()
-    bot = json.loads(texto[texto.index("=") + 1:].rstrip(";"))
-    fuentes = bot.get("fuentes") or {}
-    meses = ("/11/2026", "/12/2026")
-    plano = json.dumps({"actualizado": bot.get("actualizado"), "consultas": bot.get("consultas"), "fuentes": {
-        f: [{c: r.get(c) for c in campos} for r in fuentes.get(f) or [] if any(m in str(r.get("Fecha")) for m in meses)]
-        for f, campos in CAMPOS_COMPARACION.items()}}, ensure_ascii=False, default=str)
-    clave, iv = AESGCM.generate_key(bit_length=256), os.urandom(12)
-    k = load_pem_public_key(COMPARACION_PUBLICA).encrypt(
-        clave, padding.OAEP(mgf=padding.MGF1(hashes.SHA256()), algorithm=hashes.SHA256(), label=None))
-    b = lambda x: base64.b64encode(x).decode()
-    return json.dumps({"v": 1, "k": b(k), "iv": b(iv), "ct": b(AESGCM(clave).encrypt(iv, plano.encode("utf-8"), None))}).encode()
-
-
 def traer_indicadores():
     """Copia a publicado/ los datos de la app de indicadores. Vienen encriptados y este bot no tiene la clave.
     Si algo falla queda la copia anterior: nunca frena la publicación de la flota."""
@@ -345,16 +307,12 @@ def preparar_publicacion(clave_estado, clave_web):
                 (PUBLICADO / "flota-sala.enc").write_bytes(flota_para_sala(_ULTIMO_DATOS["bytes"]))
             except Exception as e:      # nunca frena la publicación del tablero
                 print(f"[{_hora()}] Flota para la Sala: queda la copia anterior ({type(e).__name__}: {e})", flush=True)
-            try:
-                (PUBLICADO / "comparacion.enc").write_bytes(comparacion_encriptada(_ULTIMO_DATOS["bytes"]))
-            except Exception as e:      # nunca frena la publicación del tablero
-                print(f"[{_hora()}] Comparación de meses: no se generó ({type(e).__name__})", flush=True)
             ok = True
     for p in PAGINAS:
         shutil.copy(BASE / p, PUBLICADO / p)
     traer_indicadores()
     (PUBLICADO / ".nojekyll").write_text("")
-    for viejo in ("datos.js", "config.env"):  # nunca publicar sin encriptar
+    for viejo in ("datos.js", "config.env", "comparacion.enc"):  # nunca publicar sin encriptar
         (PUBLICADO / viejo).unlink(missing_ok=True)
     return ok
 
