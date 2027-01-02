@@ -1,0 +1,16 @@
+{
+  "id": "./indicadores.html",
+  "name": "Indicadores",
+  "short_name": "Indicadores",
+  "lang": "es-AR",
+  "start_url": "./indicadores.html",
+  "scope": "./indicadores.html",
+  "display": "standalone",
+  "background_color": "#071d21",
+  "theme_color": "#071d21",
+  "icons": [
+    {"src": "./indicadores-180.png", "sizes": "180x180", "type": "image/png"},
+    {"src": "./indicadores-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+    {"src": "./indicadores-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}
+  ]
+}
